@@ -16,6 +16,11 @@ titles its options in the group's `--help` (or is shown under `Usage:`). Its
 section or an `# Arguments` section on a default is still a compile error;
 overrides on a default are deferred.
 
+**Amended by [ADR-020](020-a-group-can-take-options.md) (2026-11-12): a `T`
+with no positional is the group's options.** Its bound commands are listed
+under `Commands taking <T's usage>:`, and its missing-command errors name the
+group, not a value.
+
 ## Context
 
 mdma-cli needs two shapes a tree of leaves and groups cannot spell:

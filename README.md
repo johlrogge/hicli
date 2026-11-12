@@ -653,6 +653,113 @@ nothing typed offers `list`, the sources and also `check-updates`, which is not 
 until a source is typed. For the others, such as `source NAME --help` showing the group's
 page, see [ADR-011](docs/adr/011-curried-commands-and-default-commands.md).
 
+### Per-group options
+
+Options that belong to one group, not to the whole CLI (clap's `global = true` on a
+subcommand), are the same `#[group(args = T)]` with a `T` that has no positional: a
+composed struct of options. Each command that takes them is `#[command(curried)]`
+with them as its first parameter, and a nested `#[group(curried = T)]` passes them
+on:
+
+```rust
+/// Show what would change, change nothing
+#[derive(Debug, Clone, Arg)]
+#[arg(long = "dry-run")]
+pub struct DryRun(pub bool);
+
+/// How many levels to walk
+#[derive(Debug, Clone, Arg)]
+#[arg(long = "depth", metavar = "N")]
+pub struct Depth(pub Option<u32>);
+
+/// A track's id
+#[derive(Debug, Clone, Arg)]
+#[arg(positional = "ID")]
+pub struct TrackId(pub String);
+
+#[derive(Debug, Clone, Arg)]
+pub struct CollectionOpts {
+    pub dry_run: DryRun,
+    pub depth: Depth,
+}
+
+/// The node's collection
+#[group(args = CollectionOpts)]
+mod collection {
+    use super::*;
+
+    /// List the collection's roots
+    #[command]
+    pub fn list(ctx: &Ctx) {
+        println!("{}: /music", ctx.node);
+    }
+
+    /// Sync the collection
+    #[command(curried)]
+    pub fn sync(o: CollectionOpts, ctx: &Ctx) {
+        println!(
+            "{}: syncing (dry run: {}, depth: {:?})",
+            ctx.node, o.dry_run.0, o.depth.0
+        );
+    }
+
+    /// Single tracks
+    #[group(curried = CollectionOpts)]
+    pub mod track {
+        use super::*;
+
+        /// Delete a track
+        #[command(curried)]
+        pub fn delete(o: CollectionOpts, id: TrackId, ctx: &Ctx) {
+            println!("{}: deleting {} (dry run: {})", ctx.node, id.0, o.dry_run.0);
+        }
+    }
+}
+```
+
+```console
+$ playr collection --dry-run sync
+localhost: syncing (dry run: true, depth: None)
+$ playr collection sync --dry-run
+localhost: syncing (dry run: true, depth: None)
+$ playr collection --help
+The node's collection
+
+Usage: playr collection (COMMAND ... | [--dry-run] [--depth=N] COMMAND ...)
+
+Commands taking [--dry-run] [--depth=N]:
+    sync           Sync the collection
+    track          Single tracks
+
+Available options:
+        --dry-run  Show what would change, change nothing
+        --depth=N  How many levels to walk
+    -h, --help     Prints help information
+
+Available commands:
+    list           List the collection's roots
+```
+
+Commands without the `curried` mark, like `list`, don't take the options. After
+`list` they are bpaf's error; before it, hicli's:
+
+```console
+$ playr collection list --dry-run
+Error: `--dry-run` is not expected in this context
+$ playr collection --dry-run list
+Error: `collection list` does not accept `[--dry-run] [--depth=N]`
+```
+
+The options are accepted anywhere after the group's name, at any depth beneath it
+(`collection --dry-run track delete abc` and `collection track delete abc --dry-run`
+both reach `delete`), but not before the group's name.
+
+The group's options are parsed before its commands, so a command option spelled
+like one of them never reaches the command: the group takes it, wherever it is
+typed. Top-level globals shadow commands the same way. Spell a group option, or a
+global, so that no command beneath it uses the same name. See
+[ADR-020](docs/adr/020-a-group-can-take-options.md).
+
 ### Errors and `?`
 
 A command can return whatever it already returns: `()`, `Outcome`, `io::Result<()>`,
@@ -1314,9 +1421,11 @@ The full list is in [`CHANGELOG.md`](CHANGELOG.md#breaking--upgrading-from-01).
   - **MSRV is 1.99.**
   - **The help layout is bpaf's, not clap's.** It says the same things, but not byte
     for byte, so help snapshots change.
-  - **Globals are parsed once at the top level.** They are accepted before or after
-    the subcommand, but there is no per-subcommand redefinition like clap's
-    `global = true`.
+  - **Globals are parsed at the top level, and a group can have its own.** Top-level
+    globals are accepted anywhere; clap's `global = true` on a subtree is
+    `#[group(args = Opts)]` with an options-only `Opts` (see
+    [Per-group options](#per-group-options)). Its commands receive `Opts` as their
+    first parameter.
   - **Bigger argument shapes** (`conflicts_with`, `requires`, `num_args`) use
     bpaf's own attributes.
 
@@ -1336,7 +1445,8 @@ The full list is in [`CHANGELOG.md`](CHANGELOG.md#breaking--upgrading-from-01).
   [014](docs/adr/014-a-lazy-context-needs-no-api.md) (a context that connects on
   first use),
   [011](docs/adr/011-curried-commands-and-default-commands.md) (curried groups and
-  default commands) and
+  default commands),
+  [020](docs/adr/020-a-group-can-take-options.md) (a group's options) and
   [012](docs/adr/012-command-errors-convert-through-into-failure.md) (errors).
 
 ## Development
