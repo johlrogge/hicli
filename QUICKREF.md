@@ -444,6 +444,7 @@ assert_eq!(invocation.path(), ["set-output"]);
 ## 12. clap to hicli
 
 The code is about as long as clap's at a few commands, and shorter with each command after that.
+The newtype per argument is the design, not ceremony. Parsing makes illegal states unrepresentable, so a command gets a `Port` rather than an unchecked `u16`. The type's help, completion and errors are written once.
 
 The differences:
 - MSRV 1.99.

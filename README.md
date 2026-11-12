@@ -1304,7 +1304,11 @@ The full list is in [`CHANGELOG.md`](CHANGELOG.md#breaking--upgrading-from-01).
   clap derive version. Each command you add saves more, because there is no
   subcommand enum to keep in step with a dispatch `match`. A newtype per argument
   looks like ceremony, but the newtype is where that argument's help, completion
-  and parse errors are written once, for every command that takes it.
+  and parse errors are written once, for every command that takes it. This is the
+  opinion hicli is built on: a command's signature takes a `Port`, not a `u16`, so
+  a value that was never validated can't reach the command, and two `String`s
+  can't be swapped. Parsing makes illegal states unrepresentable, and the
+  function body never has to check its input again.
   [QUICKREF.md](QUICKREF.md) has a clap-to-hicli table.
   The real differences:
   - **MSRV is 1.99.**
