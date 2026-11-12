@@ -237,6 +237,11 @@
 //!   `Available positional items:`, and the fixed siblings under
 //!   `Available commands:`; `source bandcamp sync --help` reads
 //!   `Usage: source SOURCE-NAME sync …`.
+//! - A `T` with no positional — a composed struct of options — is the group's
+//!   options (ADR-020): its curried commands are listed under
+//!   `Commands taking [--dry-run] [--depth=N]:`, the options are accepted
+//!   anywhere after the group's name, and a missing command is reported after
+//!   the group (``expected a command after `library`: …``).
 //! - A default's help — its one-paragraph doc comment — titles its options in
 //!   the group's `--help`. A default without options has none to title, so its
 //!   help is shown under

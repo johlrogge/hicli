@@ -49,9 +49,11 @@ from clean (`cargo-polylith`) to monolithic (`mdma-cli`, 7292 lines in one file;
    `construct!(globals, tree)`, so a global is accepted both before and after the subcommand
    (`app --home x status`, `app status --home x`, even `app event create dir NAME --home x` —
    bpaf's positional parsers stop at a dashed token, so a free-form positional does not swallow
-   it). The real delta from clap's `global = true` is structural: no per-subcommand redefinition
-   or propagation — globals are parsed once and handed to `mk_ctx`; a subcommand cannot declare,
-   shadow or override them. **Externals are the exception:** everything after an external
+   it). The real delta from clap's `global = true` is structural: globals are parsed once and
+   handed to `mk_ctx`; a subcommand cannot redeclare or override them. A subtree's options are an
+   options-only `#[group(args = T)]` (ADR-020), accepted anywhere after the group's name and
+   received as the first parameter of each `#[command(curried)]`, never by fixed siblings, and
+   never before the group's name. **Externals are the exception:** everything after an external
    subcommand's name is forwarded to the child verbatim, so a global must *precede* the
    external's name (`app --home x foo`, never `app foo --home x`).
 
@@ -691,9 +693,10 @@ glued form. This keeps the standard rule that a word starting with `-` is an opt
   switches/options first, positionals last) and by the example CLI + moniker's real argument
   structs exercising the rule, not by the macro catching it.
 - **bpaf vs clap UX — two known deltas:** help text not byte-identical (target semantic
-  equivalence); globals live at the top level — accepted before *and* after the subcommand, but
-  with no per-subcommand redefinition or propagation the way clap's `global = true` allows.
-  Documented in README.
+  equivalence); globals live at the top level, accepted anywhere; a subtree's options are an
+  options-only `#[group(args = T)]` (ADR-020), accepted anywhere after the group's name, received
+  as the first parameter of each `#[command(curried)]`, never by fixed siblings, and never before
+  the group's name. Documented in README.
 - **crates.io name:** verify both `hicli` and `hicli-macros` are free at publish time before
   first `cargo publish`.
 - **A bare path in `commands!`/`app!` is always a handle, never a local.** `commands![c]` where `c`
