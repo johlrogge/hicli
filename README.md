@@ -1,6 +1,6 @@
 # hicli
 
-> New to hicli, or an agent? Read [QUICKREF.md](QUICKREF.md) first, about 460 lines.
+> New to hicli, or an agent? Read [QUICKREF.md](QUICKREF.md) first, about 470 lines.
 > It is also on [docs.rs](https://docs.rs/hicli/latest/hicli/quick_reference/index.html).
 
 **Write a subcommand as a documented function. hicli adds the command line.**
@@ -1300,11 +1300,26 @@ The full list is in [`CHANGELOG.md`](CHANGELOG.md#breaking--upgrading-from-01).
   public functions such as `hicli::command`, `hicli::group`,
   `hicli::curried_command`, `hicli::group_args` and `Node::by_default`. Anything the
   macros generate, you can also write yourself.
-- **Coming from clap:** the help layout is bpaf's, not clap's. Globals are parsed once
-  and can't be overridden per subcommand. A one-word argument is spelled with
-  `#[arg(…)]` on its type, several make a struct that derives `Arg`, and anything
-  bigger uses bpaf's own attributes.
-  `--help` exits 0 and usage errors exit 2.
+- **Coming from clap:** with a few commands, a hicli CLI is about as long as its
+  clap derive version. Each command you add saves more, because there is no
+  subcommand enum to keep in step with a dispatch `match`. A newtype per argument
+  looks like ceremony, but the newtype is where that argument's help, completion
+  and parse errors are written once, for every command that takes it.
+  [QUICKREF.md](QUICKREF.md) has a clap-to-hicli table.
+  The real differences:
+  - **MSRV is 1.99.**
+  - **The help layout is bpaf's, not clap's.** It says the same things, but not byte
+    for byte, so help snapshots change.
+  - **Globals are parsed once at the top level.** They are accepted before or after
+    the subcommand, but there is no per-subcommand redefinition like clap's
+    `global = true`.
+  - **Bigger argument shapes** (`conflicts_with`, `requires`, `num_args`) use
+    bpaf's own attributes.
+
+  Exit codes are the same as clap's: `--help` exits 0 and usage errors exit 2.
+
+  For a new or growing tool there is no real downside. For a large CLI that works
+  in clap, the case against switching is the cost of porting, not a cost of hicli.
 - **Why it is designed this way:** [`docs/adr/`](docs/adr/). The main ones are
   [005](docs/adr/005-verbs-are-the-function.md) (a command is its function),
   [006](docs/adr/006-an-argument-is-a-type.md) (an argument is a type),
