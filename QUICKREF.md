@@ -443,6 +443,15 @@ assert_eq!(invocation.path(), ["set-output"]);
 
 ## 12. clap to hicli
 
+The code is about as long as clap's at a few commands, and shorter with each command after that.
+
+The differences:
+- MSRV 1.99.
+- The help is bpaf's layout: the same content, but not byte-identical.
+- Globals are top-level only; there is no per-subcommand `global = true`.
+
+Exit codes match clap's: `--help` exits 0 and usage errors exit 2.
+
 | clap | hicli |
 |---|---|
 | `#[derive(Parser)]`, `enum Commands`, `match` | `app! { globals: .., commands: [..] }` |
