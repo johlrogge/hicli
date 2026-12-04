@@ -105,7 +105,7 @@
       <div class="cover__corner cover__corner--br" aria-hidden="true"></div>
 
       <div class="cover__top">
-        <p class="cover__grade">v0.7</p>
+        <p class="cover__grade">v0.8</p>
         <p class="cover__pencil" aria-hidden="true">name: <span class="cover__scrawl">playr</span></p>
       </div>
 
@@ -130,7 +130,7 @@
         <figure class="answer answer--install">
           <figcaption>Cargo.toml</figcaption>
 <pre><code><span class="t-h">[dependencies]</span>
-hicli = <span class="t-s">"0.7"</span></code></pre>
+hicli = <span class="t-s">"0.8"</span></code></pre>
         </figure>
 
         <ul class="links" aria-label="Project links">
@@ -138,7 +138,7 @@ hicli = <span class="t-s">"0.7"</span></code></pre>
           <li><a class="btn" href="https://crates.io/crates/hicli">crates.io</a></li>
           <li><a class="btn" href="https://github.com/johlrogge/hicli">GitHub</a></li>
         </ul>
-        <p class="fineprint">0.7, pre-1.0: a minor version may break things, and every break is listed in the changelog. MSRV: Rust 1.99.</p>
+        <p class="fineprint">0.8, pre-1.0: a minor version may break things, and every break is listed in the changelog. MSRV: Rust 1.99.</p>
       </div>
 
       <p class="cover__authors">#[command] <span aria-hidden="true">•</span> #[group] <span aria-hidden="true">•</span> app!</p>
@@ -456,7 +456,79 @@ localhost: 3 files in the archive</code></pre>
 
       <div class="lesson lesson--flip">
         <div class="lesson__text">
-          <h3><span class="num">2.6</span> <span><code>?</code> on the errors you already have</span></h3>
+          <h3><span class="num">2.6</span> Options that belong to one group</h3>
+          <p>
+            clap’s <code>global = true</code> on a subcommand is a
+            <code>#[group(args = T)]</code> whose <code>T</code> has no positional: a struct of
+            options. The group accepts them anywhere after its name, and a command that wants
+            them is <code>#[command(curried)]</code> with them as its first parameter. A nested
+            <code>#[group(curried = T)]</code> passes them on.
+          </p>
+          <p>
+            A command without <code>curried</code>, like <code>list</code>, doesn’t take them,
+            and the error says so. The options are never accepted before the group’s name.
+          </p>
+        </div>
+        <div class="lesson__code stack">
+          <figure class="answer">
+<pre><code><span class="t-doc">/// The node's collection</span>
+<span class="t-a">#[group(args = CollectionOpts)]</span>
+<span class="t-k">mod</span> collection {
+    <span class="t-k">use</span> super::*;
+
+    <span class="t-doc">/// List the collection's roots</span>
+    <span class="t-a">#[command]</span>
+    <span class="t-k">pub fn</span> <span class="t-f">list</span>(ctx: &amp;Ctx) {
+        println!(<span class="t-s">"{}: /music"</span>, ctx.node);
+    }
+
+    <span class="t-doc">/// Sync the collection</span>
+    <span class="t-a">#[command(curried)]</span>
+    <span class="t-k">pub fn</span> <span class="t-f">sync</span>(o: CollectionOpts, ctx: &amp;Ctx) {
+        println!(
+            <span class="t-s">"{}: syncing (dry run: {}, depth: {:?})"</span>,
+            ctx.node, o.dry_run.<span class="t-n">0</span>, o.depth.<span class="t-n">0</span>
+        );
+    }
+
+    <span class="t-doc">/// Single tracks</span>
+    <span class="t-a">#[group(curried = CollectionOpts)]</span>
+    <span class="t-k">pub mod</span> track { <span class="t-c">/* … */</span> }
+}</code></pre>
+            <svg class="star" aria-hidden="true" focusable="false"><use href="#star"/></svg>
+          </figure>
+          <figure class="screen screen--small">
+<pre><code><span class="t-p">$ playr collection --dry-run sync</span>
+localhost: syncing (dry run: true, depth: None)
+<span class="t-p">$ playr collection sync --dry-run</span>
+localhost: syncing (dry run: true, depth: None)
+<span class="t-p">$ playr collection --help</span>
+The node's collection
+
+Usage: playr collection (COMMAND ... | [--dry-run] [--depth=N] COMMAND ...)
+
+Commands taking [--dry-run] [--depth=N]:
+    sync           Sync the collection
+    track          Single tracks
+
+Available options:
+        --dry-run  Show what would change, change nothing
+        --depth=N  How many levels to walk
+    -h, --help     Prints help information
+
+Available commands:
+    list           List the collection's roots
+<span class="t-p">$ playr collection list --dry-run</span>
+Error: `--dry-run` is not expected in this context
+<span class="t-p">$ playr collection --dry-run list</span>
+Error: `collection list` does not accept `[--dry-run] [--depth=N]`</code></pre>
+          </figure>
+        </div>
+      </div>
+
+      <div class="lesson">
+        <div class="lesson__text">
+          <h3><span class="num">2.7</span> <span><code>?</code> on the errors you already have</span></h3>
           <p>
             A command can return whatever it already returns: <code>()</code>,
             <code>Outcome</code>, <code>io::Result&lt;()&gt;</code>, <code>anyhow::Result&lt;()&gt;</code>,
@@ -491,9 +563,9 @@ Error: uploading missing.flac: reading the file: No such file or directory (os e
         </div>
       </div>
 
-      <div class="lesson">
+      <div class="lesson lesson--flip">
         <div class="lesson__text">
-          <h3><span class="num">2.7</span> Completion lives on the type</h3>
+          <h3><span class="num">2.8</span> Completion lives on the type</h3>
           <p>
             Completion is attached to the argument type, so every command that takes a
             <code>SourceName</code> completes source names, and a <code>Choice</code> enum
@@ -527,9 +599,9 @@ Error: uploading missing.flac: reading the file: No such file or directory (os e
         </figure>
       </div>
 
-      <div class="lesson lesson--flip">
+      <div class="lesson">
         <div class="lesson__text">
-          <h3><span class="num">2.8</span> External subcommands, git style</h3>
+          <h3><span class="num">2.9</span> External subcommands, git style</h3>
           <p>
             Mount a separate binary as a command by absolute path. It still appears in help
             and completion, and hicli never scans <code>$PATH</code>. That is a trust boundary,
@@ -1075,7 +1147,7 @@ Error: couldn't parse `pi.local:http`: `--node`: `http` is not a port number</co
         </li>
         <li>
           <h3>Globals are parsed once.</h3>
-          <p>They are accepted before or after the subcommand, but can’t be overridden per subcommand.</p>
+          <p>They are accepted before or after the subcommand, but can’t be overridden per subcommand. Options that belong to one group are a <a href="#chapter-2">group’s own options</a>, and they shadow a command option spelled the same.</p>
         </li>
         <li>
           <h3>The help looks like bpaf’s, not clap’s.</h3>

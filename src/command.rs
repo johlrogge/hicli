@@ -296,6 +296,11 @@ pub fn curried_command<T: 'static, Ctx: 'static, A: 'static, R: IntoOutcome>(
 /// the value goes offers the fixed commands whose names start with it, beside
 /// whatever the value's own completer offers.
 ///
+/// When the value has no positional (it is a struct of options, ADR-020), it is
+/// the group's options: accepted anywhere after the group's name, the bound
+/// commands are listed under `Commands taking <usage>:`, and a missing command
+/// is reported after the group's name.
+///
 /// ```
 /// # use hicli::bpaf::{positional, pure, Parser};
 /// # use hicli::{cli, App};
