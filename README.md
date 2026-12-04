@@ -1,6 +1,6 @@
 # hicli
 
-> New to hicli, or an agent? Read [QUICKREF.md](QUICKREF.md) first, about 460 lines.
+> New to hicli, or an agent? Read [QUICKREF.md](QUICKREF.md) first, about 520 lines.
 > It is also on [docs.rs](https://docs.rs/hicli/latest/hicli/quick_reference/index.html).
 
 **Write a subcommand as a documented function. hicli adds the command line.**
@@ -15,9 +15,9 @@ in-process, without spawning a binary.
 [![crates.io](https://img.shields.io/crates/v/hicli.svg)](https://crates.io/crates/hicli)
 [![docs.rs](https://docs.rs/hicli/badge.svg)](https://docs.rs/hicli)
 
-> 0.7.0, pre-1.0: a minor version may break things. Every break is listed in
-> [`CHANGELOG.md`](CHANGELOG.md), and [Upgrading from 0.6](#upgrading-from-06)
-> covers this release's. MSRV: Rust 1.99.
+> 0.8.0, pre-1.0: a minor version may break things. Every break is listed in
+> [`CHANGELOG.md`](CHANGELOG.md); 0.8 breaks nothing, and
+> [Upgrading from 0.6](#upgrading-from-06) covers 0.7's. MSRV: Rust 1.99.
 
 ## Quick start
 
@@ -27,7 +27,7 @@ First, three commands and a global option:
 
 ```toml
 [dependencies]
-hicli = "0.7"
+hicli = "0.8"
 ```
 
 ```rust
@@ -653,6 +653,113 @@ nothing typed offers `list`, the sources and also `check-updates`, which is not 
 until a source is typed. For the others, such as `source NAME --help` showing the group's
 page, see [ADR-011](docs/adr/011-curried-commands-and-default-commands.md).
 
+### Per-group options
+
+Options that belong to one group, not to the whole CLI (clap's `global = true` on a
+subcommand), are the same `#[group(args = T)]` with a `T` that has no positional: a
+composed struct of options. Each command that takes them is `#[command(curried)]`
+with them as its first parameter, and a nested `#[group(curried = T)]` passes them
+on:
+
+```rust
+/// Show what would change, change nothing
+#[derive(Debug, Clone, Arg)]
+#[arg(long = "dry-run")]
+pub struct DryRun(pub bool);
+
+/// How many levels to walk
+#[derive(Debug, Clone, Arg)]
+#[arg(long = "depth", metavar = "N")]
+pub struct Depth(pub Option<u32>);
+
+/// A track's id
+#[derive(Debug, Clone, Arg)]
+#[arg(positional = "ID")]
+pub struct TrackId(pub String);
+
+#[derive(Debug, Clone, Arg)]
+pub struct CollectionOpts {
+    pub dry_run: DryRun,
+    pub depth: Depth,
+}
+
+/// The node's collection
+#[group(args = CollectionOpts)]
+mod collection {
+    use super::*;
+
+    /// List the collection's roots
+    #[command]
+    pub fn list(ctx: &Ctx) {
+        println!("{}: /music", ctx.node);
+    }
+
+    /// Sync the collection
+    #[command(curried)]
+    pub fn sync(o: CollectionOpts, ctx: &Ctx) {
+        println!(
+            "{}: syncing (dry run: {}, depth: {:?})",
+            ctx.node, o.dry_run.0, o.depth.0
+        );
+    }
+
+    /// Single tracks
+    #[group(curried = CollectionOpts)]
+    pub mod track {
+        use super::*;
+
+        /// Delete a track
+        #[command(curried)]
+        pub fn delete(o: CollectionOpts, id: TrackId, ctx: &Ctx) {
+            println!("{}: deleting {} (dry run: {})", ctx.node, id.0, o.dry_run.0);
+        }
+    }
+}
+```
+
+```console
+$ playr collection --dry-run sync
+localhost: syncing (dry run: true, depth: None)
+$ playr collection sync --dry-run
+localhost: syncing (dry run: true, depth: None)
+$ playr collection --help
+The node's collection
+
+Usage: playr collection (COMMAND ... | [--dry-run] [--depth=N] COMMAND ...)
+
+Commands taking [--dry-run] [--depth=N]:
+    sync           Sync the collection
+    track          Single tracks
+
+Available options:
+        --dry-run  Show what would change, change nothing
+        --depth=N  How many levels to walk
+    -h, --help     Prints help information
+
+Available commands:
+    list           List the collection's roots
+```
+
+Commands without the `curried` mark, like `list`, don't take the options. After
+`list` they are bpaf's error; before it, hicli's:
+
+```console
+$ playr collection list --dry-run
+Error: `--dry-run` is not expected in this context
+$ playr collection --dry-run list
+Error: `collection list` does not accept `[--dry-run] [--depth=N]`
+```
+
+The options are accepted anywhere after the group's name, at any depth beneath it
+(`collection --dry-run track delete abc` and `collection track delete abc --dry-run`
+both reach `delete`), but not before the group's name.
+
+The group's options are parsed before its commands, so a command option spelled
+like one of them never reaches the command: the group takes it, wherever it is
+typed. Top-level globals shadow commands the same way. Spell a group option, or a
+global, so that no command beneath it uses the same name. See
+[ADR-020](docs/adr/020-a-group-can-take-options.md).
+
 ### Errors and `?`
 
 A command can return whatever it already returns: `()`, `Outcome`, `io::Result<()>`,
@@ -930,7 +1037,7 @@ bold, metavariables underlined, and `Error: ` in bold red. It needs both stdout 
 stderr to be terminals, so `playr --help | less` and `playr --help 2>/dev/null` print
 plain text. `NO_COLOR=1` turns colour off and `FORCE_COLOR=1` forces it on; there is
 no `--color` flag. To never print colour, depend on
-`hicli = { version = "0.7", default-features = false }`. For bright colours, add
+`hicli = { version = "0.8", default-features = false }`. For bright colours, add
 `bpaf = { version = "0.9", features = ["bright-color"] }`. `App::parse` and the
 snapshot tests built on it always get plain text without the `Error: ` prefix. See
 [ADR-015](docs/adr/015-coloured-output-through-print-message.md).
@@ -1300,11 +1407,32 @@ The full list is in [`CHANGELOG.md`](CHANGELOG.md#breaking--upgrading-from-01).
   public functions such as `hicli::command`, `hicli::group`,
   `hicli::curried_command`, `hicli::group_args` and `Node::by_default`. Anything the
   macros generate, you can also write yourself.
-- **Coming from clap:** the help layout is bpaf's, not clap's. Globals are parsed once
-  and can't be overridden per subcommand. A one-word argument is spelled with
-  `#[arg(…)]` on its type, several make a struct that derives `Arg`, and anything
-  bigger uses bpaf's own attributes.
-  `--help` exits 0 and usage errors exit 2.
+- **Coming from clap:** with a few commands, a hicli CLI is about as long as its
+  clap derive version. Each command you add saves more, because there is no
+  subcommand enum to keep in step with a dispatch `match`. A newtype per argument
+  looks like ceremony, but the newtype is where that argument's help, completion
+  and parse errors are written once, for every command that takes it. This is the
+  opinion hicli is built on: a command's signature takes a `Port`, not a `u16`, so
+  a value that was never validated can't reach the command, and two `String`s
+  can't be swapped. Parsing makes illegal states unrepresentable, and the
+  function body never has to check its input again.
+  [QUICKREF.md](QUICKREF.md) has a clap-to-hicli table.
+  The real differences:
+  - **MSRV is 1.99.**
+  - **The help layout is bpaf's, not clap's.** It says the same things, but not byte
+    for byte, so help snapshots change.
+  - **Globals are parsed at the top level, and a group can have its own.** Top-level
+    globals are accepted anywhere; clap's `global = true` on a subtree is
+    `#[group(args = Opts)]` with an options-only `Opts` (see
+    [Per-group options](#per-group-options)). Its commands receive `Opts` as their
+    first parameter.
+  - **Bigger argument shapes** (`conflicts_with`, `requires`, `num_args`) use
+    bpaf's own attributes.
+
+  Exit codes are the same as clap's: `--help` exits 0 and usage errors exit 2.
+
+  For a new or growing tool there is no real downside. For a large CLI that works
+  in clap, the case against switching is the cost of porting, not a cost of hicli.
 - **Why it is designed this way:** [`docs/adr/`](docs/adr/). The main ones are
   [005](docs/adr/005-verbs-are-the-function.md) (a command is its function),
   [006](docs/adr/006-an-argument-is-a-type.md) (an argument is a type),
@@ -1317,7 +1445,8 @@ The full list is in [`CHANGELOG.md`](CHANGELOG.md#breaking--upgrading-from-01).
   [014](docs/adr/014-a-lazy-context-needs-no-api.md) (a context that connects on
   first use),
   [011](docs/adr/011-curried-commands-and-default-commands.md) (curried groups and
-  default commands) and
+  default commands),
+  [020](docs/adr/020-a-group-can-take-options.md) (a group's options) and
   [012](docs/adr/012-command-errors-convert-through-into-failure.md) (errors).
 
 ## Development

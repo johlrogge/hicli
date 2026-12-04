@@ -277,6 +277,24 @@ pub(crate) fn styled(line: &str) -> Vec<(&str, Style)> {
         .collect()
 }
 
+/// Whether a usage `fragment` — what [`styled`] reads — names a positional
+/// item: a metavar that is not an option's value, i.e. one not right after an
+/// `=` (ADR-020). `[--port=PORT] SOURCE` does, `[--dry-run] [--depth=N]` does
+/// not.
+///
+/// Read from the rendered usage, not from `bpaf`'s `Meta`, which is
+/// documented as not part of its public API.
+pub(crate) fn has_positional(fragment: &str) -> bool {
+    let spans = styled(fragment);
+    spans.iter().enumerate().any(|(i, (_, style))| {
+        *style == Style::Metavar
+            && !matches!(
+                i.checked_sub(1).map(|p| &spans[p]),
+                Some((text, Style::Text)) if text.ends_with('=')
+            )
+    })
+}
+
 /// The header of a group whose default command takes no arguments (#19): the
 /// default's one-line `help`, a blank line, then the group's `details`.
 ///
@@ -520,6 +538,27 @@ mod tests {
             ],
             "{line}"
         );
+    }
+
+    #[test]
+    fn a_fragment_with_a_bare_metavar_has_a_positional() {
+        for fragment in ["SOURCE-NAME", "[--port=PORT] SOURCE", "[QUERY]"] {
+            assert!(has_positional(fragment), "{fragment}");
+        }
+    }
+
+    #[test]
+    fn a_fragment_of_options_only_has_no_positional() {
+        for fragment in [
+            "[--dry-run]",
+            "[--dry-run] [--depth=N]",
+            "--port=PORT",
+            "-p=PORT",
+            "(--a | --b=X)",
+            "[-v]...",
+        ] {
+            assert!(!has_positional(fragment), "{fragment}");
+        }
     }
 
     #[test]

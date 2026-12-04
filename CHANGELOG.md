@@ -7,6 +7,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Before 1.0, a minor version may carry breaking changes; they are listed under
 "Breaking" with what to change.
 
+## [0.8.0] — 2026-12-04
+
+### Changed
+
+- A `#[group(args = T)]` whose `T` has no positional, such as a composed struct of
+  options, is a group's options. They are accepted anywhere after the group's name;
+  its commands are listed under `Commands taking [..]:`, and its errors name the
+  group (``expected a command after `library`: …``,
+  `` `library list` does not accept `[--dry-run]` ``) (ADR-020).
+
+### Documentation
+
+- Per-group options: clap's `global = true` on a subcommand is an options-only
+  `#[group(args = Opts)]` whose commands take `Opts` as their first parameter
+  (README "Per-group options", QUICKREF sections 3 and 12).
+- A group option or a global takes its spelling from the commands beneath it: it is
+  parsed first, so a command option spelled the same never reaches the command.
+
 ## [0.7.0] — 2026-11-12
 
 ### Added
@@ -383,6 +401,7 @@ because snapshot tests of help pages need re-blessing.
 First release: help metadata and the doc comment's `# Examples` footer (ADR-008),
 completion scripts (ADR-009) and groups in files (ADR-010).
 
+[0.8.0]: https://github.com/johlrogge/hicli/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/johlrogge/hicli/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/johlrogge/hicli/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/johlrogge/hicli/compare/v0.4.0...v0.5.0

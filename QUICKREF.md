@@ -8,7 +8,7 @@ version is `README.md`; the design is in `docs/adr/`.
 
 ```toml
 [dependencies]
-hicli = "0.7"   # that is all: no bpaf line needed
+hicli = "0.8"   # that is all: no bpaf line needed
 ```
 
 ```rust,no_run
@@ -145,7 +145,55 @@ fn main() {
   last. With a positional, `search jazz` runs the default with `jazz`; a named sibling
   wins its own word.
 - `source bandcamp` alone: ``expected a command after `bandcamp`: `check-updates` ``.
+- Per-group options (clap's `global = true` on a subcommand): `#[group(args = Opts)]`
+  with an `Opts` that has no positional, a composed struct of options. Each
+  `#[command(curried)]` takes `Opts` first. They are accepted anywhere after the group's
+  name, never before it; help lists `Commands taking [--dry-run] [--depth=N]:`. Fixed
+  siblings don't take them: `` `library list` does not accept `[--dry-run] [--depth=N]` ``.
+  They are parsed before the commands, so a command option spelled like one of them
+  never reaches the command (top-level globals likewise). ADR-020.
 - clap: nested `enum Subcommand` becomes `#[group] mod`; `visible_alias` becomes `alias`.
+
+```rust
+# use hicli::{app, cli, command, group, App, Arg};
+# use hicli::bpaf::pure;
+# struct Ctx;
+/// Show what would change, change nothing
+#[derive(Debug, Clone, Arg)]
+#[arg(long = "dry-run")]
+pub struct DryRun(pub bool);
+
+/// How many levels to walk
+#[derive(Debug, Clone, Arg)]
+#[arg(long = "depth", metavar = "N")]
+pub struct Depth(pub Option<u32>);
+
+#[derive(Debug, Clone, Arg)]
+pub struct LibraryOpts {
+    pub dry_run: DryRun,
+    pub depth: Depth,
+}
+
+/// The library: `library --dry-run sync`, `library sync --depth 3`
+#[group(args = LibraryOpts)]
+mod library {
+    use super::*;
+
+    /// List the library's roots (a fixed sibling: takes no options)
+    #[command]
+    pub fn list(ctx: &Ctx) {}
+
+    /// Sync the library (receives the group's `LibraryOpts`)
+    #[command(curried)]
+    pub fn sync(o: LibraryOpts, ctx: &Ctx) {}
+}
+
+fn main() {
+    let app = || -> App<(), Ctx> { app! { globals: pure(()), commands: [library] } };
+    assert!(app().parse(cli! { library sync --dry-run }).is_ok());
+    assert!(app().parse(cli! { library --dry-run sync }).is_ok());
+}
+```
 
 ## 4. An argument is a type
 
@@ -443,6 +491,16 @@ assert_eq!(invocation.path(), ["set-output"]);
 
 ## 12. clap to hicli
 
+The code is about as long as clap's at a few commands, and shorter with each command after that.
+The newtype per argument is the design, not ceremony. Parsing makes illegal states unrepresentable, so a command gets a `Port` rather than an unchecked `u16`. The type's help, completion and errors are written once.
+
+The differences:
+- MSRV 1.99.
+- The help is bpaf's layout: the same content, but not byte-identical.
+- Globals parse at the top level; a subtree's `global = true` is an options-only `#[group(args = Opts)]` (section 3).
+
+Exit codes match clap's: `--help` exits 0 and usage errors exit 2.
+
 | clap | hicli |
 |---|---|
 | `#[derive(Parser)]`, `enum Commands`, `match` | `app! { globals: .., commands: [..] }` |
@@ -455,6 +513,7 @@ assert_eq!(invocation.path(), ["set-output"]);
 | `ValueEnum`; `value_parser` | `#[derive(Choice, Arg)]`; `FromStr` on the type |
 | `env`; `alias`/`hide` | `env = ".."`; `#[command(alias = "..")]` / `hide` |
 | `#[command(flatten)]`; `global = true` | composed `#[derive(Arg)]` struct; `globals:` |
+| `global = true` on a subcommand's subtree | `#[group(args = Opts)]` + `#[command(curried)]` |
 | per-arg help | the type's doc comment; `# Arguments` per command |
 | `default_value` | no key: an `Option` defaulted in the body or `mk_ctx` |
 | `version` / `about`; default subcommand | `.version(..)` / `.about(..)` on `App`; `#[command(default)]` |

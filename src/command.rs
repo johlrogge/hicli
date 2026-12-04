@@ -296,6 +296,11 @@ pub fn curried_command<T: 'static, Ctx: 'static, A: 'static, R: IntoOutcome>(
 /// the value goes offers the fixed commands whose names start with it, beside
 /// whatever the value's own completer offers.
 ///
+/// When the value has no positional (it is a struct of options, ADR-020), it is
+/// the group's options: accepted anywhere after the group's name, the bound
+/// commands are listed under `Commands taking <usage>:`, and a missing command
+/// is reported after the group's name.
+///
 /// ```
 /// # use hicli::bpaf::{positional, pure, Parser};
 /// # use hicli::{cli, App};
@@ -382,27 +387,60 @@ fn mount_curried<T: 'static, O: 'static, P: Parser<T> + 'static>(
             at.place()
         )
     });
+    // A `T` without a positional is the group's options, not a value
+    // (ADR-020): its commands are listed as taking them, and a missing
+    // command is blamed on the group, never on an option.
+    let options_only = !crate::help::has_positional(&metavar);
     let front = Rc::new(RefCell::new(Front::default()));
-    let guard = peek(front.clone(), reserved);
+    let guard = peek(front.clone(), reserved.clone());
     let t = arg().complete(offer_siblings(front.clone(), names));
     // The section holds the bound commands only: the value is listed with the
     // positional items, under its own doc (#20).
-    let bound_alt = bound_alt.group_help(format!("Commands for {metavar}:").as_str());
+    let heading = if options_only {
+        format!("Commands taking {metavar}:")
+    } else {
+        format!("Commands for {metavar}:")
+    };
+    let bound_alt = bound_alt.group_help(heading.as_str());
     // When no bound command matches at all, bpaf would blame the value
     // (#27). This alternative fails with hicli's own message instead: it wins
     // over bpaf's `Missing` at the same depth, and loses to a bound command
     // that matched and failed deeper. Its meta is `Skip`, so neither usage
     // nor help changes.
-    let missing = bpaf::pure_with::<(), _, String>(move || {
-        let f = front.borrow();
-        Err(sibling_typo(&f, &fixed_names)
-            .unwrap_or_else(|| missing_command(&f, &metavar, &bound_names)))
-    })
-    .map(|()| -> Partial<T, O> { unreachable!("pure_with never succeeds here") });
-    let bound_alt = construct!([bound_alt, missing]);
-    let branch = construct!(guard, t, bound_alt)
-        .map(|((), t, f)| f.apply(t))
-        .boxed();
+    let branch = if options_only {
+        // A second recorder, after `T` has taken its options: it sees the
+        // word where the command goes — `sync` in `--depth 3 sync`, not `3`.
+        let after_front = Rc::new(RefCell::new(Front::default()));
+        let after = peek(after_front.clone(), Vec::new());
+        let group = at
+            .path
+            .last()
+            .copied()
+            .expect("a curried group is mounted under its own name");
+        let listed: Vec<&'static str> = fixed_names.iter().chain(&bound_names).copied().collect();
+        let missing = bpaf::pure_with::<(), _, String>(move || {
+            let f = after_front.borrow();
+            Err(missing_in_options_group(
+                &f, group, &reserved, &listed, &metavar,
+            ))
+        })
+        .map(|()| -> Partial<T, O> { unreachable!("pure_with never succeeds here") });
+        let bound_alt = construct!([bound_alt, missing]);
+        construct!(guard, t, after, bound_alt)
+            .map(|((), t, (), f)| f.apply(t))
+            .boxed()
+    } else {
+        let missing = bpaf::pure_with::<(), _, String>(move || {
+            let f = front.borrow();
+            Err(sibling_typo(&f, &fixed_names)
+                .unwrap_or_else(|| missing_command(&f, &metavar, &bound_names)))
+        })
+        .map(|()| -> Partial<T, O> { unreachable!("pure_with never succeeds here") });
+        let bound_alt = construct!([bound_alt, missing]);
+        construct!(guard, t, bound_alt)
+            .map(|((), t, f)| f.apply(t))
+            .boxed()
+    };
     match fixed_alt {
         Some(fixed_alt) => construct!([fixed_alt, branch]).boxed(),
         None => branch,
@@ -422,6 +460,47 @@ fn missing_command(front: &Front, metavar: &str, names: &[&str]) -> String {
     match either(names) {
         None => format!("expected a command after `{value}`, pass `--help` for usage information"),
         Some(list) => format!("expected a command after `{value}`: {list}"),
+    }
+}
+
+/// The error for a group whose `T` is its options (ADR-020) given none of its
+/// bound commands once `T` has taken its options. `front` is what the second
+/// recorder saw: the first word left after them.
+///
+/// - No word, or a dashed one: the command is missing; the group's `listed`
+///   commands are named.
+/// - A `fixed` sibling's spelling (aliases and hidden ones included): that
+///   sibling does not take the group's options (`metavar`), which came before
+///   it.
+/// - A typo of a `listed` name: a "did you mean".
+/// - Anything else: no such command, and the `listed` ones.
+fn missing_in_options_group(
+    front: &Front,
+    group: &str,
+    fixed: &[&str],
+    listed: &[&str],
+    metavar: &str,
+) -> String {
+    let word = match front.word.as_deref() {
+        Some(w) if !w.starts_with('-') => w,
+        _ => {
+            return match either(listed) {
+                None => format!(
+                    "expected a command after `{group}`, pass `--help` for usage information"
+                ),
+                Some(list) => format!("expected a command after `{group}`: {list}"),
+            }
+        }
+    };
+    if fixed.contains(&word) {
+        return format!("`{group} {word}` does not accept `{metavar}`");
+    }
+    if let Some(near) = crate::app::closest(word, listed.iter().copied()) {
+        return format!("no such command after `{group}`: `{word}`, did you mean `{near}`?");
+    }
+    match either(listed) {
+        None => format!("no such command after `{group}`: `{word}`"),
+        Some(list) => format!("no such command after `{group}`: `{word}`, expected {list}"),
     }
 }
 

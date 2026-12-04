@@ -268,6 +268,27 @@ pub struct Descending(pub bool);
 #[arg(positional = "SHELL")]
 pub struct ShellArg(pub hicli::Shell);
 
+/// Show what would change, change nothing
+#[derive(Debug, Clone, Arg)]
+#[arg(long = "dry-run")]
+pub struct DryRun(pub bool);
+
+/// How many levels to walk
+#[derive(Debug, Clone, Arg)]
+#[arg(long = "depth", metavar = "N")]
+pub struct Depth(pub Option<u32>);
+
+/// A track's id
+#[derive(Debug, Clone, Arg)]
+#[arg(positional = "ID")]
+pub struct TrackId(pub String);
+
+#[derive(Debug, Clone, Arg)]
+pub struct CollectionOpts {
+    pub dry_run: DryRun,
+    pub depth: Depth,
+}
+
 // ---- commands -------------------------------------------------------------
 
 /// Check that the node answers
@@ -357,6 +378,39 @@ mod library {
     }
 }
 
+/// The node's collection
+#[group(args = CollectionOpts)]
+mod collection {
+    use super::*;
+
+    /// List the collection's roots
+    #[command]
+    pub fn list(ctx: &Ctx) {
+        println!("{}: /music", ctx.node);
+    }
+
+    /// Sync the collection
+    #[command(curried)]
+    pub fn sync(o: CollectionOpts, ctx: &Ctx) {
+        println!(
+            "{}: syncing (dry run: {}, depth: {:?})",
+            ctx.node, o.dry_run.0, o.depth.0
+        );
+    }
+
+    /// Single tracks
+    #[group(curried = CollectionOpts)]
+    pub mod track {
+        use super::*;
+
+        /// Delete a track
+        #[command(curried)]
+        pub fn delete(o: CollectionOpts, id: TrackId, ctx: &Ctx) {
+            println!("{}: deleting {} (dry run: {})", ctx.node, id.0, o.dry_run.0);
+        }
+    }
+}
+
 /// Music sources
 #[group(args = SourceName)]
 mod source {
@@ -413,7 +467,7 @@ fn generate_completions(shell: ShellArg) {
 fn app() -> App<Globals, Ctx> {
     app! {
         globals: globals(),
-        commands: [ping, playback, search, library, source, upload, sort, generate_completions],
+        commands: [ping, playback, search, library, collection, source, upload, sort, generate_completions],
     }
     .about("playr: control the music player")
     .version(env!("CARGO_PKG_VERSION"))
@@ -547,6 +601,7 @@ Available commands:
     playback         Playback control
     search           Search the library
     library          Library maintenance
+    collection       The node's collection
     source           Music sources
     upload           Upload an audio file to the library
     sort             Sort track ids read from stdin
@@ -597,6 +652,47 @@ Available options:
 Available commands:
     empty       Permanently delete everything in the archive
 "
+        );
+    }
+
+    #[test]
+    fn collection_help_matches_the_readme() {
+        assert_eq!(
+            page(&["collection", "--help"]),
+            "\
+The node's collection
+
+Usage: playr collection (COMMAND ... | [--dry-run] [--depth=N] COMMAND ...)
+
+Commands taking [--dry-run] [--depth=N]:
+    sync           Sync the collection
+    track          Single tracks
+
+Available options:
+        --dry-run  Show what would change, change nothing
+        --depth=N  How many levels to walk
+    -h, --help     Prints help information
+
+Available commands:
+    list           List the collection's roots
+"
+        );
+        let error = |args: &[&str]| {
+            let e = app()
+                .bin_name("playr")
+                .parse(args.iter().copied())
+                .err()
+                .expect("a usage error");
+            assert_eq!(exit_code_for(&e), 2);
+            e.unwrap_stderr()
+        };
+        assert_eq!(
+            error(&["collection", "list", "--dry-run"]),
+            "`--dry-run` is not expected in this context"
+        );
+        assert_eq!(
+            error(&["collection", "--dry-run", "list"]),
+            "`collection list` does not accept `[--dry-run] [--depth=N]`"
         );
     }
 
