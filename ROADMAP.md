@@ -53,6 +53,11 @@ replacement. The essentials are split across these releases:
   (guarded at compile time by `Arg::OPTIONAL`), `env = "VAR"` on spelled options
   with errors that name the variable, and globals as a spelled newtype or a composed
   struct with no `bpaf` dependency; plus `QUICKREF.md` (also `hicli::quick_reference`).
+- **0.8.0:** clap's subtree `global = true` (ADR-020): an options-only
+  `#[group(args = T)]` is the group's options, accepted anywhere after the group's
+  name, with its commands under `Commands taking [..]:` and errors that name the
+  group; plus docs on the honest trade-offs of coming from clap and on the newtype
+  making illegal states unrepresentable.
 - **Unscheduled:** owned command names (#10), the
   positionals-last check (#11), globals-aware completion (#13), and the
   nice-to-haves #14–#18.
@@ -78,6 +83,10 @@ replacement. The essentials are split across these releases:
 ## Done
 
 <!-- Completed milestones -->
+
+- 0.8.0, a group can take options (ADR-020, 2026-12-04): an options-only
+  `#[group(args = T)]` as clap's per-subcommand `global = true`, with its own help
+  heading and group-naming errors; no new API
 
 - 0.7.0, a struct of arguments is composed (ADR-019, 2026-11-12): composed
   `#[derive(Arg)]` structs with field-doc overrides and a heading, `Option<T>` as
