@@ -790,7 +790,7 @@ Available options:
 <pre><code><span class="t-p">$ playr sort --help</span>
 <span class="t-hl">Sort track ids read from stdin</span>
 
-Usage: playr sort [-d] KEY
+Usage: playr sort [--descending] KEY
 
 Reads one track id per line and prints them sorted.
 
@@ -959,7 +959,7 @@ app! { globals: globals(), commands: [ping] }</code></pre>
           </figure>
           <figure class="screen screen--small">
 <pre><code><span class="t-p">$ app --help</span>
-Usage: [--node=HOST] [-v] COMMAND ...
+Usage: [--node=HOST] [--verbose] COMMAND ...
 
 <span class="t-hl">Global options</span>
         --node=HOST  The node to talk to

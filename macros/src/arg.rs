@@ -823,7 +823,16 @@ fn chain(
         _ if switch => {
             let n = named();
             let map = wrap(ty, shape);
-            quote!(#n.help(help).switch().map(#map))
+            match both_names {
+                // Never required (`Option`/`Vec` of a switch is rejected), so
+                // `switch_usage` writes the brackets `.custom_usage` replaces.
+                Some(long) => quote!(
+                    #n.help(help).switch()
+                        .custom_usage(::hicli::__private::switch_usage(#long))
+                        .map(#map)
+                ),
+                None => quote!(#n.help(help).switch().map(#map)),
+            }
         }
         // One `Choice` bound for the whole chain, so an enum that is not a
         // choice is one E0277, not that and a `FromStr` one.
@@ -1786,7 +1795,9 @@ mod tests {
             "descending",
             "Sort descending",
             quote! {
-                ::hicli::bpaf::long("descending").short('d').help(help).switch().map(Descending)
+                ::hicli::bpaf::long("descending").short('d').help(help).switch()
+                    .custom_usage(::hicli::__private::switch_usage("descending"))
+                    .map(Descending)
             },
         );
         assert_eq!(got, want);

@@ -577,10 +577,13 @@ mod tests {
     fn top_help_matches_the_readme() {
         // The README shows `PLAYR_NODE` unset. A developer may have it
         // exported, and then help prints its value instead; this binary has
-        // many tests, so read the variable rather than change it.
-        let env = match std::env::var_os("PLAYR_NODE") {
-            None => ": N/A".to_string(),
-            Some(v) => format!(" = {:?}", v.to_string_lossy()),
+        // many tests, so read the variable rather than change it. Exported
+        // empty, it counts as unset and help has no env line at all (#40).
+        let indent = " ".repeat(21);
+        let env_line = match std::env::var_os("PLAYR_NODE") {
+            None => format!("{indent}[env:PLAYR_NODE: N/A]\n"),
+            Some(v) if v.is_empty() => String::new(),
+            Some(v) => format!("{indent}[env:PLAYR_NODE = {:?}]\n", v.to_string_lossy()),
         };
         assert_eq!(
             page(&["--help"]),
@@ -592,8 +595,7 @@ Usage: playr [--node=HOST] COMMAND ...
 
 Available options:
         --node=HOST  The node to talk to
-                     [env:PLAYR_NODE{env}]
-    -h, --help       Prints help information
+{env_line}    -h, --help       Prints help information
     -V, --version    Prints version information
 
 Available commands:
@@ -741,7 +743,7 @@ Available commands:
             "\
 Sort track ids read from stdin
 
-Usage: playr sort [-d] KEY
+Usage: playr sort [--descending] KEY
 
 Reads one track id per line and prints them sorted.
 
@@ -786,7 +788,7 @@ Examples:
             "\
 Permanently delete everything in the archive
 
-Usage: playr library archive empty [-y]
+Usage: playr library archive empty [--yes]
 
 Available options:
     -y, --yes   Confirm: the files cannot be recovered

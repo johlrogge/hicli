@@ -333,7 +333,7 @@ fn a_composed_globals_is_a_parser() {
         .unwrap_stdout();
     assert_eq!(
         help,
-        "Usage: [--node=HOST] [-v] COMMAND ...\n\
+        "Usage: [--node=HOST] [--verbose] COMMAND ...\n\
          \n\
          Global options\n\
          \x20       --node=HOST  The node to talk to\n\
@@ -463,10 +463,16 @@ fn a_single_global_is_a_spelled_newtype_with_an_env_fallback() {
         .err()
         .expect("help")
         .unwrap_stdout();
-    // Read, not changed: other tests in this binary run alongside.
-    let env = match std::env::var_os("HICLI_TEST_NODE") {
-        None => ": N/A".to_string(),
-        Some(v) => format!(" = {:?}", v.to_string_lossy()),
+    // Read, not changed: other tests in this binary run alongside. Exported
+    // empty, it counts as unset and help has no env line at all (#40).
+    let indent = " ".repeat(21);
+    let env_line = match std::env::var_os("HICLI_TEST_NODE") {
+        None => format!("{indent}[env:HICLI_TEST_NODE: N/A]\n"),
+        Some(v) if v.is_empty() => String::new(),
+        Some(v) => format!(
+            "{indent}[env:HICLI_TEST_NODE = {:?}]\n",
+            v.to_string_lossy()
+        ),
     };
     assert_eq!(
         help,
@@ -475,7 +481,7 @@ fn a_single_global_is_a_spelled_newtype_with_an_env_fallback() {
          \n\
          Available options:\n\
          \x20       --addr=ADDR  The node's address\n\
-         \x20                    [env:HICLI_TEST_NODE{env}]\n\
+         {env_line}\
          \x20   -h, --help       Prints help information\n\
          \n\
          Available commands:\n\

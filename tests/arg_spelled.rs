@@ -128,7 +128,7 @@ fn the_help_rows_are_the_types_first_paragraphs() {
         help_of(cli! { list --help }),
         "list tracks\n\
          \n\
-         Usage: list [--sort=FIELD] [-d] --port=PORT\n\
+         Usage: list [--sort=FIELD] [--descending] --port=PORT\n\
          \n\
          Available options:\n\
          \x20   -s, --sort=FIELD  Sort the listing by this field [bpm, title]\n\

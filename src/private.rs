@@ -272,6 +272,22 @@ pub fn long_usage(long: &'static str, metavar: &'static str) -> Doc {
     )
 }
 
+/// The usage-line spelling of a switch with both a long and a short name:
+/// `[--long]`.
+///
+/// A spelled switch is never required, because `Option`/`Vec` of one is a
+/// compile error, so the brackets that `.switch()`'s own meta would add are
+/// written here: `.custom_usage` replaces that meta whole (#45).
+pub fn switch_usage(long: &'static str) -> Doc {
+    Doc::from(
+        &[
+            ("[", Style::Text),
+            (format!("--{long}").as_str(), Style::Literal),
+            ("]", Style::Text),
+        ][..],
+    )
+}
+
 /// A spelled parse error, prefixed with the argument's spelling (ADR-018):
 /// `` `--limit`: must be at least 1 ``.
 pub fn named(name: &'static str, error: impl Display) -> String {

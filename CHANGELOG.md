@@ -23,8 +23,9 @@ Before 1.0, a minor version may carry breaking changes; they are listed under
   ``expected `--origin=KIND`, pass `--help` for usage information``, and `--help`
   shows no `[env:…]` line while the variable is empty. A typed `--origin=` is still
   an error (#40, ADR-019 amendment).
-- The usage line spells an option that has both names by its long name:
-  `[--sort=FIELD]` (was `[-s=FIELD]`); the help row is unchanged (#45).
+- The usage line spells an option or switch that has both names by its long name:
+  `[--sort=FIELD]`, `[--descending]` (was `[-s=FIELD]`, `[-d]`); the help row is
+  unchanged (#45).
 
 ### Documentation
 
