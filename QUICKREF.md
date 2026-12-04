@@ -85,7 +85,7 @@ Examples:
 
 - Return `()`, `Outcome`, `io::Result<()>`, `anyhow`/`color_eyre::Result<()>` or
   `Result<(), Box<dyn Error>>`. The message is the chain, `outer: mid: root`.
-- A usage error from a command: `Err(Failure::usage("..."))`. Exit code n: `Ok(Success::code(n))`.
+- Refuse with a message: `Err(Failure::runtime(".."))` exits 1 (the command ran and refused), `Err(Failure::usage(".."))` exits 2 (the invocation was wrong). `Err("..".into())` is `runtime`. Exit code n: `Ok(Success::code(n))`.
 - clap: variant + `about` + `match` arm become one fn.
 
 ## 3. Groups, aliases, default, currying
@@ -214,7 +214,7 @@ type's doc comment's first paragraph is its help row in every command that takes
 | `positional = "NAME"` | a positional. Bare `positional` is the ident: `SortBy` is `SORT-BY` |
 | `long = "name"`, `short = 'c'` | an option, alone or together. Bare `long` is `--sort-by` |
 | `metavar = "N"` | the option's value name. Required, except for a `bool` switch |
-| `env = "VAR"` | environment fallback, shown in help. Options with a value only |
+| `env = "VAR"` | environment fallback, shown in help; an exported empty variable is unset. Options with a value only |
 | `complete = f` / `files` / `dirs` | completion (section 9) |
 
 What is inside decides the rest: `T(Option<V>)` is optional, `T(Vec<V>)` repeats
@@ -238,6 +238,22 @@ impl FromStr for Limit {
     }
 }
 
+/// Camelot key, e.g. 8A
+#[derive(Debug, Clone, Arg)]
+#[arg(long = "key", metavar = "KEY")]
+pub struct Key(pub String);
+// `Err` is any `Display`: a `String` can name the value.
+impl FromStr for Key {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        let n = s.trim_end_matches(['A', 'B']);
+        match n.parse::<u8>() {
+            Ok(1..=12) => Ok(Key(s.into())),
+            _ => Err(format!("{n} is not a Camelot number (1-12)")),
+        }
+    }
+}
+
 /// Only tracks added in the last DAYS days, e.g. -7
 #[derive(Debug, Clone, Arg)]
 #[arg(long = "added", metavar = "DAYS")]
@@ -250,11 +266,12 @@ pub struct Inputs(pub Vec<PathBuf>);
 
 /// List tracks
 #[command]
-fn list(limit: Option<Limit>, added: Added, files: Inputs) {}
+fn list(limit: Option<Limit>, key: Option<Key>, added: Added, files: Inputs) {}
 
 fn main() {
     let e = <Limit as Arg>::parser().to_options().run_inner(&["-l", "0"][..]).unwrap_err();
     assert_eq!(e.unwrap_stderr(), "couldn't parse `0`: `--limit`: must be at least 1");
+    assert_eq!(<Key as Arg>::parser().to_options().run_inner(&["--key", "13A"][..]).unwrap_err().unwrap_stderr(), "couldn't parse `13A`: `--key`: 13 is not a Camelot number (1-12)");
     let i = <Inputs as Arg>::parser().to_options().run_inner(&["a.flac", "b.flac"][..]).unwrap();
     assert_eq!(i.0.len(), 2);
 }

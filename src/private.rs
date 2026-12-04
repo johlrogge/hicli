@@ -50,7 +50,8 @@ use std::fmt::{self, Display};
 use std::marker::PhantomData;
 use std::str::FromStr;
 
-use bpaf::doc::Doc;
+use bpaf::doc::{Doc, Style};
+use bpaf::parsers::NamedArg;
 use bpaf::Parser;
 
 use crate::arg::Candidate;
@@ -255,49 +256,92 @@ impl<E: Display> Display for OsWordError<E> {
     }
 }
 
+/// The usage-line spelling of an option with both a long and a short name:
+/// `--long=META`.
+///
+/// bpaf's usage shows `-s=M` for a both-named option; hicli shows the long
+/// name (#45). Attached with `.custom_usage`, which only usage lines read —
+/// the help row still shows both names.
+pub fn long_usage(long: &'static str, metavar: &'static str) -> Doc {
+    Doc::from(
+        &[
+            (format!("--{long}").as_str(), Style::Literal),
+            ("=", Style::Text),
+            (metavar, Style::Metavar),
+        ][..],
+    )
+}
+
 /// A spelled parse error, prefixed with the argument's spelling (ADR-018):
 /// `` `--limit`: must be at least 1 ``.
 pub fn named(name: &'static str, error: impl Display) -> String {
     format!("`{name}`: {error}")
 }
 
-/// Whether `word` is what `$var` holds: the value came from the environment.
-/// (If the typed word equals the env value and both are invalid, this says
-/// "from $VAR" too — harmless, the env value fails the same way.)
-pub fn from_env(var: &'static str, word: &OsStr) -> bool {
-    std::env::var_os(var).as_deref() == Some(word)
+/// Where an option's value came from, for [`named_option`] to say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// Typed on the command line.
+    Typed,
+    /// Typed, and empty: bpaf's message already echoes the option (#32).
+    Empty,
+    /// Read from this environment variable (ADR-019 §5).
+    Env(&'static str),
 }
 
-/// [`named`], saying where an environment value came from:
-/// `` `--addr` from `$PLAYR_NODE`: … ``. The value itself is never echoed —
-/// the environment is where secrets live.
-pub fn named_env(
-    name: &'static str,
-    var: &'static str,
-    from_env: bool,
-    error: impl Display,
-) -> String {
-    if from_env {
-        format!("`{name}` from `${var}`: {error}")
-    } else {
-        named(name, error)
+/// Where `word`, an option's value, came from. An empty word is [`Source::Empty`],
+/// checked first, so a typed `--x=` is never blamed on the variable. Otherwise
+/// it is [`Source::Env`] when `word` is what `$env` holds. (If the typed word
+/// equals the env value and both are invalid, this says "from $VAR" too —
+/// harmless, the env value fails the same way.)
+pub fn source(env: Option<&'static str>, word: &OsStr) -> Source {
+    if word.is_empty() {
+        return Source::Empty;
+    }
+    match env {
+        Some(var) if std::env::var_os(var).as_deref() == Some(word) => Source::Env(var),
+        _ => Source::Typed,
     }
 }
 
-/// [`choice`] for an option with an environment fallback: its error says
-/// so, through [`named_env`].
-pub fn choice_env<C: Choice, P: Parser<String>>(
+/// An option's parse error, named by where its value came from:
+/// `` `--addr`: … `` when typed; the bare error when the value is empty, as
+/// bpaf's message already echoes the option (`` `--addr ""` ``, #32); and
+/// `` `--addr` from `$PLAYR_NODE`: … `` from the environment. The value itself
+/// is never echoed — the environment is where secrets live.
+pub fn named_option(name: &'static str, source: Source, error: impl Display) -> String {
+    match source {
+        Source::Typed => named(name, error),
+        Source::Empty => error.to_string(),
+        Source::Env(var) => format!("`{name}` from `${var}`: {error}"),
+    }
+}
+
+/// [`choice`] for an option: its error is named through [`source`] and
+/// [`named_option`]. A positional uses [`choice`].
+pub fn choice_option<C: Choice, P: Parser<String>>(
     name: &'static str,
-    var: &'static str,
+    env: Option<&'static str>,
     help: &str,
     head: impl FnOnce(Doc) -> P,
 ) -> impl Parser<C> {
     head(choice_help::<C>(help))
         .complete(|w: &String| complete_choice::<C>(w))
         .parse(move |w: String| {
-            let env = from_env(var, OsStr::new(&w));
-            w.parse::<C>().map_err(|e| named_env(name, var, env, e))
+            let source = source(env, OsStr::new(&w));
+            w.parse::<C>().map_err(|e| named_option(name, source, e))
         })
+}
+
+/// An option's `env = "VAR"`: `named.env(var)`, unless `$VAR` is exported
+/// but empty — then `named` unchanged, so the variable counts as unset, as in
+/// clap (#40, ADR-019 amendment). Decided when the parser is built: bpaf
+/// offers no way to drop an empty value at parse time.
+pub fn env(named: NamedArg, var: &'static str) -> NamedArg {
+    match std::env::var_os(var) {
+        Some(v) if v.is_empty() => named,
+        _ => named.env(var),
+    }
 }
 
 #[cfg(test)]
@@ -467,17 +511,36 @@ mod tests {
     }
 
     #[test]
-    fn named_env_says_where_the_value_came_from_and_never_echoes_it() {
+    fn named_option_says_where_the_value_came_from_and_never_echoes_it() {
         assert_eq!(
-            named_env("--addr", "ADDR", true, "invalid"),
+            named_option("--addr", Source::Env("ADDR"), "invalid"),
             "`--addr` from `$ADDR`: invalid"
         );
         assert_eq!(
-            named_env("--addr", "ADDR", false, "invalid"),
+            named_option("--addr", Source::Typed, "invalid"),
             "`--addr`: invalid"
         );
+        // bpaf's message already echoes the option for an empty value.
+        assert_eq!(named_option("--addr", Source::Empty, "invalid"), "invalid");
+    }
+
+    #[test]
+    fn source_tells_typed_empty_and_env_apart() {
         // A variable no test sets is never the source.
-        assert!(!from_env("HICLI_PRIVATE_TEST_NEVER_SET", OsStr::new("x")));
+        assert_eq!(
+            source(Some("HICLI_PRIVATE_TEST_NEVER_SET"), OsStr::new("x")),
+            Source::Typed
+        );
+        assert_eq!(source(None, OsStr::new("x")), Source::Typed);
+        assert_eq!(source(None, OsStr::new("")), Source::Empty);
+        assert_eq!(
+            source(Some("HICLI_PRIVATE_TEST_NEVER_SET"), OsStr::new("")),
+            Source::Empty
+        );
+        // `Env`, and `Empty` with the variable exported empty, need the
+        // environment changed: that is `tests/arg_env.rs` and
+        // `tests/arg_env_empty.rs`, each the only test in its binary — here
+        // other tests run on other threads.
     }
 
     #[test]

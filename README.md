@@ -1,6 +1,6 @@
 # hicli
 
-> New to hicli, or an agent? Read [QUICKREF.md](QUICKREF.md) first, about 520 lines.
+> New to hicli, or an agent? Read [QUICKREF.md](QUICKREF.md) first, about 540 lines.
 > It is also on [docs.rs](https://docs.rs/hicli/latest/hicli/quick_reference/index.html).
 
 **Write a subcommand as a documented function. hicli adds the command line.**

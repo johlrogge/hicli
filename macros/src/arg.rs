@@ -760,17 +760,21 @@ fn chain(
     let completion = args.completion();
     // The name a parse error is prefixed with (ADR-018).
     let name = LitStr::new(&spelling(args, ty), Span::call_site());
-    // The variable an error from the environment names (ADR-019 §5).
-    let env = args.env.as_ref().map(|e| &e.value);
+    // How a parse error names the argument (ADR-018, ADR-019 §5, #32).
+    let naming = Naming::of(args);
+
+    // The long name's literal: as written, or the kebab of the ident for a
+    // bare `long`.
+    let long_name = args.long.as_ref().map(|l| match &l.value {
+        Some(s) => s.clone(),
+        None => LitStr::new(&kebab(ty), l.at.span()),
+    });
+    // With both names bpaf's usage line shows the short one; hicli shows the
+    // long one (#45), through `.custom_usage`, which help rows ignore.
+    let both_names = args.short.is_some().then_some(long_name.as_ref()).flatten();
 
     let named = || {
-        let long = args.long.as_ref().map(|l| match &l.value {
-            Some(s) => quote!(#s),
-            None => {
-                let s = LitStr::new(&kebab(ty), l.at.span());
-                quote!(#s)
-            }
-        });
+        let long = long_name.as_ref().map(|s| quote!(#s));
         let short = args.short.as_ref().map(|s| &s.value);
         let head = match (long, short) {
             (Some(l), Some(s)) => quote!(::hicli::bpaf::long(#l).short(#s)),
@@ -778,11 +782,12 @@ fn chain(
             (None, Some(s)) => quote!(::hicli::bpaf::short(#s)),
             (None, None) => unreachable!("a named argument has a long or a short"),
         };
-        // Straight after the name, before `.help`, as bpaf's derive writes it.
+        // Straight after the name, before `.help`, as bpaf's derive writes it;
+        // dropped while the variable is exported empty (#40).
         match &args.env {
             Some(e) => {
                 let e = &e.value;
-                quote!(#head.env(#e))
+                quote!(::hicli::__private::env(#head, #e))
             }
             None => head,
         }
@@ -804,7 +809,13 @@ fn chain(
                 .as_ref()
                 .expect("checked: an option has a metavar")
                 .value;
-            quote!(#n.help(#help).argument::<#parsed_as>(#meta))
+            match both_names {
+                Some(long) => quote!(
+                    #n.help(#help).argument::<#parsed_as>(#meta)
+                        .custom_usage(::hicli::__private::long_usage(#long, #meta))
+                ),
+                None => quote!(#n.help(#help).argument::<#parsed_as>(#meta)),
+            }
         }
     };
 
@@ -818,11 +829,19 @@ fn chain(
         // choice is one E0277, not that and a `FromStr` one.
         Shape::Choice => {
             let h = head(&string, quote!(help));
-            match env {
-                None => quote!(::hicli::__private::choice::<Self, _>(#name, help, |help| #h)),
-                Some(var) => quote!(
-                    ::hicli::__private::choice_env::<Self, _>(#name, #var, help, |help| #h)
-                ),
+            match naming {
+                Naming::Positional => {
+                    quote!(::hicli::__private::choice::<Self, _>(#name, help, |help| #h))
+                }
+                Naming::Option(env) => {
+                    let env = match env {
+                        Some(var) => quote!(::core::option::Option::Some(#var)),
+                        None => quote!(::core::option::Option::None),
+                    };
+                    quote!(
+                        ::hicli::__private::choice_option::<Self, _>(#name, #env, help, |help| #h)
+                    )
+                }
             }
         }
         Shape::Whole => {
@@ -839,14 +858,16 @@ fn chain(
                 &string,
                 quote_spanned!(ty.span()=> w.parse::<Self>()),
                 &name,
-                env,
+                naming,
             );
             let parse = quote_spanned! {ty.span()=> .parse(#closure) };
             quote!(#h #parse)
         }
         Shape::Tuple(field) | Shape::Named(_, field) => {
             let value = inner.expect("a field has a value type");
-            return field_chain(ty, shape, field, value, arity, completion, &name, env, head);
+            return field_chain(
+                ty, shape, field, value, arity, completion, &name, naming, head,
+            );
         }
     };
     quote! {
@@ -856,32 +877,60 @@ fn chain(
     }
 }
 
+/// How a parse error is named: a positional by its name always; an option
+/// by where its value came from, with the variable of its `env`, if any.
+#[derive(Clone, Copy)]
+enum Naming<'a> {
+    /// `` `KEY`: … ``: bpaf does not echo a positional's empty word.
+    Positional,
+    /// Named through `__private::source`/`named_option`.
+    Option(Option<&'a LitStr>),
+}
+
+impl<'a> Naming<'a> {
+    /// The naming for this spelling: an option when it has a long or a short.
+    fn of(args: &'a ArgArgs) -> Self {
+        if args.positional.is_some() {
+            Naming::Positional
+        } else {
+            Naming::Option(args.env.as_ref().map(|e| &e.value))
+        }
+    }
+}
+
 /// The parse closure `|w: P| <parse>.map_err(…)`, its error named by `name`.
 ///
-/// With an `env` the closure first asks whether `w` came from the
-/// environment, before `parse` may move it, and names the error
-/// `` `--addr` from `$VAR`: … `` then — never echoing the value. Without one
-/// it is exactly the 0.6 closure. Spanned at `span`, as the caller's was.
+/// A positional's closure is exactly the 0.6 one. An option's first asks
+/// where `w` came from, before `parse` may move it: an empty word is not
+/// named again, as bpaf already echoes the option (#32); a word from the
+/// environment is named `` `--addr` from `$VAR`: … `` — never echoing the
+/// value. Spanned at `span`, as the caller's was.
 fn parse_closure(
     span: Span,
     param: &TokenStream,
     parse: TokenStream,
     name: &LitStr,
-    env: Option<&LitStr>,
+    naming: Naming<'_>,
 ) -> TokenStream {
-    match env {
-        None => quote_spanned! {span=>
+    match naming {
+        Naming::Positional => quote_spanned! {span=>
             |w: #param| #parse.map_err(|e| ::hicli::__private::named(#name, e))
         },
-        Some(var) => quote_spanned! {span=>
-            |w: #param| {
-                let __env = ::hicli::__private::from_env(
-                    #var,
-                    ::core::convert::AsRef::<::std::ffi::OsStr>::as_ref(&w),
-                );
-                #parse.map_err(|e| ::hicli::__private::named_env(#name, #var, __env, e))
+        Naming::Option(env) => {
+            let env = match env {
+                Some(var) => quote!(::core::option::Option::Some(#var)),
+                None => quote!(::core::option::Option::None),
+            };
+            quote_spanned! {span=>
+                |w: #param| {
+                    let __source = ::hicli::__private::source(
+                        #env,
+                        ::core::convert::AsRef::<::std::ffi::OsStr>::as_ref(&w),
+                    );
+                    #parse.map_err(|e| ::hicli::__private::named_option(#name, __source, e))
+                }
             }
-        },
+        }
     }
 }
 
@@ -905,7 +954,7 @@ fn field_chain(
     arity: Arity,
     completion: &Completion,
     name: &LitStr,
-    env: Option<&LitStr>,
+    naming: Naming<'_>,
     head: impl Fn(&TokenStream, TokenStream) -> TokenStream,
 ) -> TokenStream {
     let string = quote!(::std::string::String);
@@ -938,10 +987,10 @@ fn field_chain(
             let s = field.span();
             let closure = if os_head {
                 let p = quote!(#field);
-                parse_closure(s, &p, quote_spanned!(s=> #of.parse_os(w)), name, env)
+                parse_closure(s, &p, quote_spanned!(s=> #of.parse_os(w)), name, naming)
             } else {
                 let parse = quote_spanned!(s=> #of.parse_word(w.as_str()));
-                parse_closure(s, &string, parse, name, env)
+                parse_closure(s, &string, parse, name, naming)
             };
             quote_spanned! {s=> #h.parse(#closure) }
         }
@@ -955,7 +1004,7 @@ fn field_chain(
                     &string,
                     quote_spanned!(s=> w.parse::<#value>()),
                     name,
-                    env,
+                    naming,
                 );
                 let parse = quote_spanned! {s=> .parse(#closure) };
                 quote!(#h #parse)
@@ -1634,9 +1683,16 @@ mod tests {
                 #p
                 ::hicli::bpaf::long("sort").short('s').help(__help)
                     .argument::<::std::string::String>("FIELD")
+                    .custom_usage(::hicli::__private::long_usage("sort", "FIELD"))
                     .complete(move |w: &::std::string::String| __complete(w.as_str()))
-                    .parse(|w: ::std::string::String|
-                        w.parse::<SortField>().map_err(|e| ::hicli::__private::named("--sort", e)))
+                    .parse(|w: ::std::string::String| {
+                        let __source = ::hicli::__private::source(
+                            ::core::option::Option::None,
+                            ::core::convert::AsRef::<::std::ffi::OsStr>::as_ref(&w),
+                        );
+                        w.parse::<SortField>().map_err(|e|
+                            ::hicli::__private::named_option("--sort", __source, e))
+                    })
                     .optional()
                     .map(SortOpt)
             },
@@ -1660,10 +1716,15 @@ mod tests {
                 ::hicli::bpaf::long("port").help(__help)
                     .argument::<::std::string::String>("PORT")
                     .complete(move |w: &::std::string::String| __complete(w.as_str()))
-                    .parse(|w: ::std::string::String|
+                    .parse(|w: ::std::string::String| {
+                        let __source = ::hicli::__private::source(
+                            ::core::option::Option::None,
+                            ::core::convert::AsRef::<::std::ffi::OsStr>::as_ref(&w),
+                        );
                         (&::hicli::__private::FromStrOf::<Port, u16>(|v| Port { port: v }))
                             .parse_word(w.as_str())
-                            .map_err(|e| ::hicli::__private::named("--port", e)))
+                            .map_err(|e| ::hicli::__private::named_option("--port", __source, e))
+                    })
             },
         );
         assert_eq!(got, want);
@@ -1794,10 +1855,15 @@ mod tests {
             quote! {
                 #p
                 ::hicli::bpaf::long("out").help(__help).argument::<PathBuf>("DIR")
-                    .parse(|w: PathBuf|
+                    .parse(|w: PathBuf| {
+                        let __source = ::hicli::__private::source(
+                            ::core::option::Option::None,
+                            ::core::convert::AsRef::<::std::ffi::OsStr>::as_ref(&w),
+                        );
                         (&::hicli::__private::FromStrOf::<Out, PathBuf>(Out))
                             .parse_os(w)
-                            .map_err(|e| ::hicli::__private::named("--out", e)))
+                            .map_err(|e| ::hicli::__private::named_option("--out", __source, e))
+                    })
             },
         );
         assert_eq!(got, want);
@@ -1854,7 +1920,7 @@ mod tests {
             "sort_key",
             "What to sort by",
             quote! {
-                ::hicli::__private::choice::<Self, _>("--by", help, |help|
+                ::hicli::__private::choice_option::<Self, _>("--by", ::core::option::Option::None, help, |help|
                     ::hicli::bpaf::long("by").help(help).argument::<::std::string::String>("KEY")
                 )
             },
@@ -1878,10 +1944,15 @@ mod tests {
                 ::hicli::bpaf::long("port").help(__help)
                     .argument::<::std::string::String>("PORT")
                     .complete(|w: &::std::string::String| known_ports(w.as_str()))
-                    .parse(|w: ::std::string::String|
+                    .parse(|w: ::std::string::String| {
+                        let __source = ::hicli::__private::source(
+                            ::core::option::Option::None,
+                            ::core::convert::AsRef::<::std::ffi::OsStr>::as_ref(&w),
+                        );
                         (&::hicli::__private::FromStrOf::<Port, u16>(|v| Port { port: v }))
                             .parse_word(w.as_str())
-                            .map_err(|e| ::hicli::__private::named("--port", e)))
+                            .map_err(|e| ::hicli::__private::named_option("--port", __source, e))
+                    })
             },
         );
         assert_eq!(got, want);
@@ -1921,16 +1992,16 @@ mod tests {
             "The node to talk to",
             quote! {
                 #p
-                ::hicli::bpaf::long("node").env("PLAYR_NODE").help(__help)
+                ::hicli::__private::env(::hicli::bpaf::long("node"), "PLAYR_NODE").help(__help)
                     .argument::<::std::string::String>("HOST")
                     .complete(move |w: &::std::string::String| __complete(w.as_str()))
                     .parse(|w: ::std::string::String| {
-                        let __env = ::hicli::__private::from_env(
-                            "PLAYR_NODE",
+                        let __source = ::hicli::__private::source(
+                            ::core::option::Option::Some("PLAYR_NODE"),
                             ::core::convert::AsRef::<::std::ffi::OsStr>::as_ref(&w),
                         );
                         w.parse::<String>().map_err(|e|
-                            ::hicli::__private::named_env("--node", "PLAYR_NODE", __env, e))
+                            ::hicli::__private::named_option("--node", __source, e))
                     })
                     .optional()
                     .map(Globals)
@@ -1951,8 +2022,9 @@ mod tests {
             "sort_key",
             "What to sort by",
             quote! {
-                ::hicli::__private::choice_env::<Self, _>("-k", "KEY", help, |help|
-                    ::hicli::bpaf::short('k').env("KEY").help(help)
+                ::hicli::__private::choice_option::<Self, _>(
+                    "-k", ::core::option::Option::Some("KEY"), help, |help|
+                    ::hicli::__private::env(::hicli::bpaf::short('k'), "KEY").help(help)
                         .argument::<::std::string::String>("KEY")
                 )
             },
@@ -1963,7 +2035,9 @@ mod tests {
              pub struct A(String);",
         );
         assert!(
-            both.contains(":: hicli :: bpaf :: long (\"a\") . short ('a') . env (\"A\") . help"),
+            both.contains(
+                ":: hicli :: __private :: env (:: hicli :: bpaf :: long (\"a\") . short ('a') , \"A\") . help"
+            ),
             "{both}"
         );
         // A one-value field: the env check comes before the probe's parse.
@@ -1971,13 +2045,13 @@ mod tests {
             both.contains(
                 &quote! {
                     |w: ::std::string::String| {
-                        let __env = ::hicli::__private::from_env(
-                            "A",
+                        let __source = ::hicli::__private::source(
+                            ::core::option::Option::Some("A"),
                             ::core::convert::AsRef::<::std::ffi::OsStr>::as_ref(&w),
                         );
                         (&::hicli::__private::FromStrOf::<A, String>(A))
                             .parse_word(w.as_str())
-                            .map_err(|e| ::hicli::__private::named_env("--a", "A", __env, e))
+                            .map_err(|e| ::hicli::__private::named_option("--a", __source, e))
                     }
                 }
                 .to_string()
@@ -1992,13 +2066,13 @@ mod tests {
             os.contains(
                 &quote! {
                     |w: PathBuf| {
-                        let __env = ::hicli::__private::from_env(
-                            "OUT",
+                        let __source = ::hicli::__private::source(
+                            ::core::option::Option::Some("OUT"),
                             ::core::convert::AsRef::<::std::ffi::OsStr>::as_ref(&w),
                         );
                         (&::hicli::__private::FromStrOf::<Out, PathBuf>(Out))
                             .parse_os(w)
-                            .map_err(|e| ::hicli::__private::named_env("--out", "OUT", __env, e))
+                            .map_err(|e| ::hicli::__private::named_option("--out", __source, e))
                     }
                 }
                 .to_string()
@@ -2011,7 +2085,7 @@ mod tests {
         );
         assert!(
             whole.contains(
-                "w . parse :: < Self > () . map_err (| e | :: hicli :: __private :: named_env (\"--r\" , \"R\" , __env , e))"
+                "w . parse :: < Self > () . map_err (| e | :: hicli :: __private :: named_option (\"--r\" , __source , e))"
             ),
             "{whole}"
         );
