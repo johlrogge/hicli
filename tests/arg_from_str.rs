@@ -203,6 +203,32 @@ fn each_word_of_an_option_parses_through_the_inner_type() {
 }
 
 #[test]
+fn an_empty_value_names_the_option_once() {
+    // bpaf already echoes the flag for an empty value (#32).
+    assert_eq!(
+        error_of(cli! { take --limit "" }),
+        "couldn't parse `--limit \"\"`: must be at least 1"
+    );
+    assert_eq!(
+        error_of(vec!["take".into(), "--limit=".into()]),
+        "couldn't parse `--limit=\"\"`: must be at least 1"
+    );
+    assert_eq!(
+        error_of(cli! { take -l "" }),
+        "couldn't parse `-l \"\"`: must be at least 1"
+    );
+    assert_eq!(
+        error_of(cli! { top --max "" }),
+        "couldn't parse `--max \"\"`: must be at least 1"
+    );
+    // A positional is not echoed by bpaf, so it keeps its name.
+    assert_eq!(
+        error_of(cli! { read "" }),
+        "couldn't parse `\"\"`: `PATH`: does not exist"
+    );
+}
+
+#[test]
 fn a_path_type_checks_its_own_rule() {
     let e: Existing = parse(&["Cargo.toml"]);
     assert_eq!(e.0, PathBuf::from("Cargo.toml"));

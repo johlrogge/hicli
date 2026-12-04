@@ -128,7 +128,8 @@ and parsed and named like the option. It is rejected on a positional, on a
 switch, without `long`/`short`, and when empty or containing `=`. A required
 option with `env` is still required: under `Option<T>`, a value from the
 environment counts as given. An env-sourced error says ``from `$VAR` `` and
-never echoes the value: ``couldn't parse: `--node` from `$PLAYR_NODE`: …``.
+never echoes the value: ``couldn't parse: `--node` from `$PLAYR_NODE`: …``
+(amended by 0.8.1, see Amendment).
 
 ### 6. Globals
 
@@ -206,3 +207,7 @@ an `Option` defaulted in `mk_ctx`. `#[derive(Bpaf)]` globals keep working.
 - Relies on bpaf 0.9.28 behaviour, pinned by tests: `construct!`'s struct
   form, `group_help`, `NamedArg::env`, `.optional()` on a positional and on
   a named argument.
+
+## Amendment (0.8.1, #40)
+
+An exported but empty variable is unset, as in clap. `env = "VAR"` attaches bpaf's `.env("VAR")` only when `$VAR` is not exported empty, decided when the parser is built, so an empty value never reaches `FromStr`. Under `Option<T>` it is `None`. A required option reports bpaf's own ``expected `--node=HOST`, pass `--help` for usage information``, exactly as when the variable is not set. bpaf offers no way to drop an empty value at parse time, so while the variable is empty `--help` shows no `[env:VAR …]` line for the option; `[env:VAR: N/A]` still marks an unset one. A typed empty value (`--node=`) still goes to `FromStr`, and its error is never blamed on the variable: ``couldn't parse `--node=""`: …``, without `` `--node` `` repeated (#32).

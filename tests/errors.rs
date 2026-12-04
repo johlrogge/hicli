@@ -80,6 +80,12 @@ fn misuse(_ctx: &Ctx) -> Outcome {
     Err(Failure::usage("misused"))
 }
 
+/// refuse with a plain message: `.into()` is a runtime failure
+#[command]
+fn refuse(_ctx: &Ctx) -> Outcome {
+    Err("refused".into())
+}
+
 fn app() -> App<(), Ctx> {
     app! {
         globals: pure(()),
@@ -92,6 +98,7 @@ fn app() -> App<(), Ctx> {
             boxed_fail,
             outcome_io,
             misuse,
+            refuse,
         ],
     }
 }
@@ -165,6 +172,15 @@ fn simple_errors_render_their_display() {
     assert_eq!(failure_of(&["io-fail"]).message(), "disk full");
     assert_eq!(failure_of(&["boxed-fail"]).message(), "boxed");
     assert_eq!(failure_of(&["outcome-io"]).message(), "root");
+}
+
+#[test]
+fn a_message_into_an_outcome_is_a_runtime_failure() {
+    assert_eq!(app().run_with_args(cli! { refuse }, mk_ctx), 1);
+    let f = failure_of(&["refuse"]);
+    assert_eq!(f.message(), "refused");
+    assert_eq!(f.code(), 1);
+    assert_eq!(f, Failure::runtime("refused"));
 }
 
 #[test]

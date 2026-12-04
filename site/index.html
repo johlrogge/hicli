@@ -678,7 +678,7 @@ Error: uploading missing.flac: reading the file: No such file or directory (os e
 <pre><code><span class="t-p">$ tracks list --help</span>
 <span class="t-hl">List tracks</span>
 
-Usage: tracks list [-s=FIELD]
+Usage: tracks list [--sort=FIELD]
 
 Available options:
     -s, --sort=FIELD  <span class="t-hl">Sort the listing by this field</span> [bpm, title]
@@ -689,7 +689,7 @@ Available options:
 <pre><code><span class="t-p">$ tracks search --help</span>
 <span class="t-hl">Search tracks</span>
 
-Usage: tracks search [-s=FIELD]
+Usage: tracks search [--sort=FIELD]
 
 Available options:
     -s, --sort=FIELD  <span class="t-hl">Sort the listing by this field</span> [bpm, title]
@@ -735,7 +735,7 @@ Available options:
 <pre><code><span class="t-p">$ tracks list --help</span>
 <span class="t-hl">List tracks</span>
 
-Usage: tracks list [-s=FIELD]
+Usage: tracks list [--sort=FIELD]
 
 Prints one track per line.
 
@@ -748,7 +748,7 @@ Available options:
 <pre><code><span class="t-p">$ tracks search --help</span>
 <span class="t-hl">Search tracks</span>
 
-Usage: tracks search [-s=FIELD]
+Usage: tracks search [--sort=FIELD]
 
 Available options:
     -s, --sort=FIELD  <span class="t-hl">Sort the listing by this field</span> [bpm, title]
@@ -790,7 +790,7 @@ Available options:
 <pre><code><span class="t-p">$ playr sort --help</span>
 <span class="t-hl">Sort track ids read from stdin</span>
 
-Usage: playr sort [-d] KEY
+Usage: playr sort [--descending] KEY
 
 Reads one track id per line and prints them sorted.
 
@@ -959,7 +959,7 @@ app! { globals: globals(), commands: [ping] }</code></pre>
           </figure>
           <figure class="screen screen--small">
 <pre><code><span class="t-p">$ app --help</span>
-Usage: [--node=HOST] [-v] COMMAND ...
+Usage: [--node=HOST] [--verbose] COMMAND ...
 
 <span class="t-hl">Global options</span>
         --node=HOST  The node to talk to
