@@ -5,6 +5,7 @@ use crate::command::{alternative, Command, IntoCommand, Mount, Trail};
 use crate::help::{self, usage_line};
 use crate::invocation::Invocation;
 use crate::outcome::{Failure, Success};
+use crate::private;
 use crate::stop::{Stop, UsageError};
 use bpaf::doc::Doc;
 use bpaf::{construct, OptionParser, ParseFailure, Parser};
@@ -274,9 +275,11 @@ impl<G: 'static, Ctx: 'static> App<G, Ctx> {
         let owned: Vec<String> = args.into_iter().map(Into::into).collect();
         let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
         let (explainer, parser) = self.fold();
-        parser
-            .run_inner(refs.as_slice())
-            .map_err(|f| explainer.explain(f, &owned))
+        // The `missing` hints are bounded to this one parse (ADR-021 §4).
+        private::clear_hints();
+        let result = parser.run_inner(refs.as_slice());
+        let hints = private::take_hints();
+        result.map_err(|f| explainer.explain(f, &owned, &hints))
     }
 
     /// Complete `args` in-process, returning the candidate **values**.
@@ -452,7 +455,11 @@ impl<G: 'static, Ctx: 'static> App<G, Ctx> {
         let args: Vec<String> = args.into_iter().map(Into::into).collect();
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
         let (explainer, parser) = self.fold();
-        match parser.run_inner(refs.as_slice()) {
+        // The `missing` hints are bounded to this one parse (ADR-021 §4).
+        private::clear_hints();
+        let result = parser.run_inner(refs.as_slice());
+        let hints = private::take_hints();
+        match result {
             Ok((globals, invocation)) => match mk_ctx(globals) {
                 Ok(ctx) => explainer.report_outcome(invocation.run(&ctx)),
                 // The context failed before any command ran: there is no
@@ -460,7 +467,7 @@ impl<G: 'static, Ctx: 'static> App<G, Ctx> {
                 Err(e) => report_outcome(Err(e)),
             },
             Err(failure) => {
-                let stop = explainer.explain(failure, &args);
+                let stop = explainer.explain(failure, &args, &hints);
                 stop.print();
                 stop.exit_code()
             }
@@ -482,16 +489,19 @@ struct Explainer {
 impl Explainer {
     /// `bpaf`'s failure `f` for `args` as a [`Stop`]: help, version and
     /// completion as they are; a usage error with the deepest command the
-    /// parse reached, its usage line, and hicli's suggestion where `bpaf`
-    /// offered none.
-    fn explain(&self, f: ParseFailure, args: &[String]) -> Stop {
+    /// parse reached, its usage line, the `missing` hints `recorded` during
+    /// the parse whose item `bpaf`'s message expects (ADR-021 §4), and
+    /// hicli's suggestion where `bpaf` offered none.
+    fn explain(
+        &self,
+        f: ParseFailure,
+        args: &[String],
+        recorded: &[(&'static str, &'static str)],
+    ) -> Stop {
         let ParseFailure::Stderr(doc) = &f else {
             return Stop::Output(f);
         };
         let message = BpafMessage::of(doc);
-        // The `missing` hints arrive with ADR-021 §4; until then none is
-        // recorded, and the filter is the one they will go through.
-        let recorded: [(&'static str, &'static str); 0] = [];
         let hints = recorded
             .iter()
             .filter(|(item, _)| message.expects(item))
@@ -893,6 +903,7 @@ mod tests {
         let stop = explainer(&["status"]).explain(
             ParseFailure::Stderr(Doc::from("no such command")),
             &argv(&["stauts"]),
+            &[],
         );
         let Stop::Usage(e) = stop else {
             panic!("a usage error")
@@ -906,16 +917,47 @@ mod tests {
     }
 
     #[test]
+    fn explain_keeps_the_hints_whose_item_is_expected_in_recording_order() {
+        let recorded = [
+            ("HASH", "pipe hashes with `-`"),
+            ("--other=X", "never named"),
+            ("--recent=N", "give a number"),
+        ];
+        let stop = explainer(&["plays"]).explain(
+            ParseFailure::Stderr(Doc::from(
+                "expected `HASH` or `--recent=N`, pass `--help` for usage information",
+            )),
+            &argv(&["plays"]),
+            &recorded,
+        );
+        let Stop::Usage(e) = stop else {
+            panic!("a usage error")
+        };
+        assert_eq!(e.hints(), ["pipe hashes with `-`", "give a number"]);
+        // A parse error that is not an "expected" sentence gets none.
+        let stop = explainer(&["plays"]).explain(
+            ParseFailure::Stderr(Doc::from("couldn't parse `x`: `HASH`: nope")),
+            &argv(&["plays", "x"]),
+            &recorded,
+        );
+        let Stop::Usage(e) = stop else {
+            panic!("a usage error")
+        };
+        assert!(e.hints().is_empty());
+    }
+
+    #[test]
     fn explain_passes_help_and_completion_through() {
         let ex = explainer(&["status"]);
         let typo = argv(&["stauts"]);
         let help = ex.explain(
             ParseFailure::Stdout(Doc::from("Usage: stauts"), false),
             &typo,
+            &[("X", "a hint is never added to help")],
         );
         assert!(matches!(help, Stop::Output(_)));
         assert_eq!(help.unwrap_stdout(), "Usage: stauts");
-        let completion = ex.explain(ParseFailure::Completion("stauts\n".into()), &typo);
+        let completion = ex.explain(ParseFailure::Completion("stauts\n".into()), &typo, &[]);
         assert_eq!(completion.unwrap_stdout(), "stauts\n");
     }
 
@@ -1008,8 +1050,11 @@ mod tests {
     fn explain_keeps_bpafs_own_suggestion() {
         // Capital `D`: detection is case-insensitive.
         let msg = "No such command: `stauts`. Did you mean `status`?";
-        let stop = explainer(&["status"])
-            .explain(ParseFailure::Stderr(Doc::from(msg)), &argv(&["stauts"]));
+        let stop = explainer(&["status"]).explain(
+            ParseFailure::Stderr(Doc::from(msg)),
+            &argv(&["stauts"]),
+            &[],
+        );
         let Stop::Usage(e) = stop else {
             panic!("a usage error")
         };

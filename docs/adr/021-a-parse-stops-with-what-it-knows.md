@@ -6,10 +6,8 @@ Accepted (2026-12-05)
 
 Supersedes ADR-002's scope rule (top-level names only) and its consequence
 that `App::parse` returns bpaf's `ParseFailure` untouched. Amends ADR-013:
-the usage line also follows a usage error. §4 — adding `missing` to ADR-016's
-spelling keys — comes with the `missing` key (#35, `feature/0.9-missing-hint`);
-until then `UsageError::hints()` is always empty, and the rendering order below
-already has the hints' place.
+the usage line also follows a usage error. Adds `missing` to ADR-016's
+spelling keys (§4).
 
 ## Context
 
@@ -52,8 +50,11 @@ is private, so extending its failure means rewriting its prose.
    parser records `(item, hint)` in a thread-local while it is evaluated;
    `App::parse`/`run_with_args` clear it before the parse and read it
    after. Never a bpaf fallback. Refused on a switch, an optional shape, a
-   composed or bpaf-mode type. No `{command}` placeholder.
-   *Comes with the `missing` key (#35).*
+   composed or bpaf-mode type. No `{command}` placeholder. The item is
+   computed by the derive with bpaf's own rules: a positional's metavar,
+   `--long=META` (the long name wins over a short one), `-s=META`; a
+   metavar that is not all uppercase, digits, `-` and `_` is written
+   `<META>`, as bpaf writes it.
 5. **bpaf's prose is read in one place**, `src/bpaf_text.rs`: whether bpaf
    already suggested, and whether an "expected" sentence names an item.
    Its wording assumptions are pinned in `tests/bpaf_contract.rs`.

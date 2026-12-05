@@ -38,11 +38,31 @@ use crate::shared::{
 };
 
 /// The message for an `#[arg(…)]` key it does not know (A1), listing every key.
-const UNKNOWN_ARG: &str = "#[arg(...)] takes `positional`, `long`, `short`, `metavar`, `env` \
-                           and `complete`: `positional` or `positional = \"KEY\"`, `long` or \
-                           `long = \"name\"`, `short = 'c'`, `metavar = \"M\"`, \
-                           `env = \"VAR\"`, and `complete = <fn>`, `complete = files` or \
-                           `complete = dirs`";
+const UNKNOWN_ARG: &str = "#[arg(...)] takes `positional`, `long`, `short`, `metavar`, `env`, \
+                           `missing` and `complete`: `positional` or `positional = \"KEY\"`, \
+                           `long` or `long = \"name\"`, `short = 'c'`, `metavar = \"M\"`, \
+                           `env = \"VAR\"`, `missing = \"hint\"`, and `complete = <fn>`, \
+                           `complete = files` or `complete = dirs`";
+
+/// `missing` on a switch (ADR-021 §4).
+const MISSING_SWITCH: &str = "`missing` is what to say when the argument is absent, and a switch \
+                              is never absent: it is `false`; remove `missing`";
+
+/// `missing` on a type that succeeds without its argument (ADR-021 §4).
+const MISSING_OPTIONAL: &str = "`missing` is what to say when the argument is absent, and this \
+                                type succeeds without it; remove `missing`, or make the type \
+                                required and write `Option<T>` where it may be left out";
+
+/// `missing` without `positional`/`long`/`short`, in bpaf or composed mode
+/// (ADR-021 §4).
+const MISSING_ALONE: &str =
+    "`missing` is a spelling key: it goes with `positional`, `long` or `short`";
+
+/// A `missing` that is not a string literal (ADR-021 §4, D5).
+const MISSING_NOT_TEXT: &str = "`missing` is the hint's text: a string literal";
+
+/// An empty `missing` (ADR-021 §4).
+const MISSING_EMPTY: &str = "`missing` is the hint's text: it cannot be empty";
 
 /// `env` with `positional` (ADR-019 §5).
 const ENV_ON_POSITIONAL: &str =
@@ -198,6 +218,8 @@ struct ArgArgs {
     metavar: Option<Key<LitStr>>,
     /// `env = "VAR"`.
     env: Option<Key<LitStr>>,
+    /// `missing = "hint"`.
+    missing: Option<Key<LitStr>>,
     /// `complete = …`.
     complete: Option<Key<Completion>>,
 }
@@ -281,6 +303,9 @@ impl Parse for ArgArgs {
                     return Err(Error::new_spanned(&e, BAD_ENV));
                 }
                 set(&mut args.env, key, e)?;
+            } else if key == "missing" {
+                let m = missing_hint(input, &key)?;
+                set(&mut args.missing, key, m)?;
             } else if key == "complete" {
                 let path: Path = required(input)?;
                 set(&mut args.complete, key, shorthand(path))?;
@@ -296,6 +321,30 @@ impl Parse for ArgArgs {
         }
         Ok(args)
     }
+}
+
+/// `missing`'s `= "hint"`: a non-empty string literal (D5), or the rejection
+/// pointing at what was written instead — the key itself when there is no
+/// `=`.
+fn missing_hint(input: ParseStream, key: &Ident) -> Result<LitStr> {
+    if !input.peek(Token![=]) {
+        return Err(Error::new_spanned(key, MISSING_NOT_TEXT));
+    }
+    let _: Token![=] = input.parse()?;
+    let value: syn::Expr = input
+        .parse()
+        .map_err(|e| Error::new(e.span(), MISSING_NOT_TEXT))?;
+    let syn::Expr::Lit(syn::ExprLit {
+        lit: syn::Lit::Str(hint),
+        ..
+    }) = value
+    else {
+        return Err(Error::new_spanned(value, MISSING_NOT_TEXT));
+    };
+    if hint.value().trim().is_empty() {
+        return Err(Error::new_spanned(hint, MISSING_EMPTY));
+    }
+    Ok(hint)
 }
 
 /// Read `files` / `dirs` as the shorthands they are, before reading them as
@@ -375,6 +424,9 @@ pub(crate) fn expand(input: DeriveInput) -> Result<TokenStream> {
     if let Some(e) = &args.env {
         return Err(Error::new_spanned(&e.at, ENV_ALONE));
     }
+    if let Some(m) = &args.missing {
+        return Err(Error::new_spanned(&m.at, MISSING_ALONE));
+    }
     let completion = args.completion();
     if !matches!(completion, Completion::None) && !is_single_field(&input.data) {
         let at = at.expect("a completion was asked for by an attribute");
@@ -444,6 +496,9 @@ fn composed(
     }
     if let Some(e) = &args.env {
         return Err(Error::new_spanned(&e.at, ENV_ALONE));
+    }
+    if let Some(m) = &args.missing {
+        return Err(Error::new_spanned(&m.at, MISSING_ALONE));
     }
     for f in &fields.named {
         if let Some(c) = f.attrs.iter().find(|a| is_cfg(a)) {
@@ -742,6 +797,9 @@ fn spelled(input: &DeriveInput, args: ArgArgs, at: &Attribute) -> Result<TokenSt
         if let Some(e) = &args.env {
             return Err(Error::new_spanned(&e.at, ENV_ON_SWITCH));
         }
+        if let Some(m) = &args.missing {
+            return Err(Error::new_spanned(&m.at, MISSING_SWITCH));
+        }
     } else if args.positional.is_none() && args.metavar.is_none() {
         let k = args.long.as_ref().map_or_else(
             || &args.short.as_ref().expect("long or short").at,
@@ -749,8 +807,23 @@ fn spelled(input: &DeriveInput, args: ArgArgs, at: &Attribute) -> Result<TokenSt
         );
         return Err(Error::new_spanned(k, NEEDS_METAVAR));
     }
+    if let Some(m) = &args.missing {
+        if arity != Arity::One {
+            return Err(Error::new_spanned(&m.at, MISSING_OPTIONAL));
+        }
+    }
 
     let chain = chain(input, &args, &shape, arity, inner, switch);
+    // `missing` wraps the whole chain, so a `# Arguments` override keeps the
+    // hint; the `Arg` impl's consts are untouched (ADR-021 §4).
+    let chain = match &args.missing {
+        Some(m) => {
+            let item = LitStr::new(&expected_item(&args, ty), Span::call_site());
+            let hint = &m.value;
+            quote!(::hicli::__private::missing({ #chain }, #item, #hint))
+        }
+        None => chain,
+    };
     let ctor = snake_case(ty);
     let vis = &input.vis;
     let ctor_doc = format!("The parser `#[derive(Arg)]` wrote for [`{ty}`].");
@@ -1114,6 +1187,51 @@ fn spelling(args: &ArgArgs, ty: &Ident) -> String {
         .as_ref()
         .expect("spelled: positional, long or short");
     format!("-{}", s.value.value())
+}
+
+/// How bpaf writes a metavar in an item: unchanged when every character is
+/// uppercase, an ASCII digit, `-` or `_`; otherwise in angle brackets
+/// (bpaf's `Doc::metavar`).
+fn bpaf_metavar(m: &str) -> String {
+    if m.chars()
+        .all(|c| c.is_uppercase() || c.is_ascii_digit() || c == '-' || c == '_')
+    {
+        m.to_string()
+    } else {
+        format!("<{m}>")
+    }
+}
+
+/// The item bpaf's "expected …" sentence names for this argument, by its
+/// `write_item` rules: a positional's metavar; `--long=META`, with or
+/// without a short name (the long one wins); `-s=META` for a short alone.
+/// What `missing`'s hint is matched against (ADR-021 §4). A switch has none:
+/// `missing` is refused on it.
+fn expected_item(args: &ArgArgs, ty: &Ident) -> String {
+    if let Some(p) = &args.positional {
+        let meta = p
+            .value
+            .as_ref()
+            .map_or_else(|| screaming_kebab(ty), LitStr::value);
+        return bpaf_metavar(&meta);
+    }
+    let meta = bpaf_metavar(
+        &args
+            .metavar
+            .as_ref()
+            .expect("checked: an option has a metavar")
+            .value
+            .value(),
+    );
+    if let Some(l) = &args.long {
+        let long = l.value.as_ref().map_or_else(|| kebab(ty), LitStr::value);
+        return format!("--{long}={meta}");
+    }
+    let s = args
+        .short
+        .as_ref()
+        .expect("spelled: positional, long or short");
+    format!("-{}={meta}", s.value.value())
 }
 
 /// Is `ty` a path value bpaf reads without UTF-8: `PathBuf` or `OsString`?
@@ -2455,6 +2573,172 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    // --- `missing` (ADR-021 §4) --------------------------------------------------
+
+    #[test]
+    fn missing_wraps_the_chain_and_leaves_the_impls_alone() {
+        let got = expansion(
+            "/// A content hash\n#[arg(positional = \"HASH\", missing = \"pipe them\")]\n\
+             pub struct Hash(String);",
+        );
+        let plain = expansion(
+            "/// A content hash\n#[arg(positional = \"HASH\")]\npub struct Hash(String);",
+        );
+        let p = probe(quote!(String), true);
+        let chain = quote! {
+            #[allow(unused_imports)]
+            use ::hicli::bpaf::Parser as _;
+            #p
+            ::hicli::bpaf::positional::<::std::string::String>("HASH").help(__help)
+                .complete(move |w: &::std::string::String| __complete(w.as_str()))
+                .parse(|w: ::std::string::String|
+                    (&::hicli::__private::FromStrOf::<Hash, String>(Hash))
+                        .parse_word(w.as_str())
+                        .map_err(|e| ::hicli::__private::named("HASH", e)))
+        };
+        let want = quote! {
+            #[doc = "The parser `#[derive(Arg)]` wrote for [`Hash`]."]
+            #[doc(hidden)]
+            pub fn hash() -> impl ::hicli::bpaf::Parser<Hash> {
+                <Hash as ::hicli::ArgHelp>::parser_with_help("A content hash")
+            }
+            #[automatically_derived]
+            impl ::hicli::Arg for Hash {
+                const __POSITIONAL: bool = true;
+                fn parser() -> impl ::hicli::bpaf::Parser<Self> {
+                    hash()
+                }
+            }
+            #[automatically_derived]
+            impl ::hicli::ArgHelp for Hash {
+                fn parser_with_help(help: &'static str) -> impl ::hicli::bpaf::Parser<Self> {
+                    ::hicli::__private::missing({ #chain }, "HASH", "pipe them")
+                }
+            }
+        }
+        .to_string();
+        assert_eq!(got, want);
+        // Everything but `parser_with_help`'s body is the expansion without
+        // the key: no `OPTIONAL`, the same order const, no `__parser_alone`.
+        let impl_arg = |s: &str| {
+            let start = s.find("impl :: hicli :: Arg for").expect("an Arg impl");
+            let end = s
+                .find("impl :: hicli :: ArgHelp for")
+                .expect("an ArgHelp impl");
+            s[start..end].to_string()
+        };
+        assert_eq!(impl_arg(&got), impl_arg(&plain));
+        assert!(!got.contains("__parser_alone"), "{got}");
+        assert!(!got.contains("__NAMED"), "{got}");
+    }
+
+    #[test]
+    fn missing_names_bpafs_expected_item() {
+        let item = |src: &str| {
+            let input: DeriveInput = syn::parse_str(src).expect("the type parses");
+            let (args, _) = read_attrs(&input.attrs).expect("reads");
+            expected_item(&args, &input.ident)
+        };
+        assert_eq!(
+            item("#[arg(positional = \"HASH|-\")] struct H(u8);"),
+            "<HASH|->"
+        );
+        assert_eq!(item("#[arg(positional = \"HASH\")] struct H(u8);"), "HASH");
+        assert_eq!(item("#[arg(positional)] struct SortBy(u8);"), "SORT-BY");
+        assert_eq!(
+            item("#[arg(positional = \"file\")] struct F(u8);"),
+            "<file>"
+        );
+        assert_eq!(
+            item("#[arg(long = \"recent\", metavar = \"N\")] struct R(u8);"),
+            "--recent=N"
+        );
+        assert_eq!(
+            item("#[arg(long, short = 'r', metavar = \"N_2\")] struct Recent(u8);"),
+            "--recent=N_2"
+        );
+        assert_eq!(
+            item("#[arg(short = 'n', metavar = \"count\")] struct N(u8);"),
+            "-n=<count>"
+        );
+        assert_eq!(bpaf_metavar("SOURCE-NAME"), "SOURCE-NAME");
+        assert_eq!(bpaf_metavar("Ünï"), "<Ünï>");
+        assert_eq!(bpaf_metavar("ÜN"), "ÜN");
+    }
+
+    #[test]
+    fn missing_on_an_option_and_a_choice_wraps_with_its_item() {
+        let opt = expansion(
+            "/// n\n#[arg(long = \"recent\", metavar = \"N\", missing = \"give N\")]\npub struct R(u32);",
+        );
+        assert!(opt.contains(":: hicli :: __private :: missing ({"), "{opt}");
+        assert!(
+            opt.ends_with("} , \"--recent=N\" , \"give N\") } }"),
+            "{opt}"
+        );
+        let choice = expansion(
+            "/// k\n#[arg(positional = \"KEY\", missing = \"pick one\")]\npub enum K { A, B }",
+        );
+        assert!(
+            choice.ends_with("} , \"KEY\" , \"pick one\") } }"),
+            "{choice}"
+        );
+    }
+
+    #[test]
+    fn each_missing_rejection_is_raised() {
+        assert_eq!(
+            rejection("/// x\n#[arg(long, missing = \"m\")]\npub struct On(bool);"),
+            MISSING_SWITCH
+        );
+        for ty in ["Option<String>", "Vec<String>"] {
+            assert_eq!(
+                rejection(&format!(
+                    "/// x\n#[arg(positional, missing = \"m\")]\npub struct H({ty});"
+                )),
+                MISSING_OPTIONAL,
+                "{ty}"
+            );
+        }
+        assert_eq!(
+            rejection("#[arg(missing = \"m\")]\npub struct S { a: A }"),
+            MISSING_ALONE
+        );
+        assert_eq!(
+            rejection("#[arg(missing = \"m\")]\npub struct Id(String);"),
+            MISSING_ALONE
+        );
+        for bad in [
+            "missing",
+            "missing = 3",
+            "missing = HINT",
+            "missing = concat!(\"a\")",
+        ] {
+            assert_eq!(
+                rejection(&format!(
+                    "/// x\n#[arg(positional, {bad})]\npub struct Id(String);"
+                )),
+                MISSING_NOT_TEXT,
+                "{bad}"
+            );
+        }
+        for bad in ["\"\"", "\"  \""] {
+            assert_eq!(
+                rejection(&format!(
+                    "/// x\n#[arg(positional, missing = {bad})]\npub struct Id(String);"
+                )),
+                MISSING_EMPTY,
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            rejection(
+                "/// x\n#[arg(positional, missing = \"a\", missing = \"b\")]\npub struct Id(String);"
+            ),
+            "`missing` is given twice"
+        );
     }
 
     #[test]

@@ -1,0 +1,5 @@
+error: `missing` is what to say when the argument is absent, and this type succeeds without it; remove `missing`, or make the type required and write `Option<T>` where it may be left out
+ --> tests/ui/missing_on_optional.rs:7:28
+  |
+7 | #[arg(positional = "HASH", missing = "give a hash")]
+  |                            ^^^^^^^

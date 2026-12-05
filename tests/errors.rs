@@ -13,14 +13,24 @@ use hicli::{cli, command, group, App, Arg, Stop, UsageError};
 /// The shared context: nothing here runs a command.
 pub struct Ctx;
 
+/// The `missing` hint on `Hash`.
+const HASH_HINT: &str = "`-` reads hashes from stdin, e.g. piped from `mdma search`";
+
 /// A content hash
 #[derive(Debug, Clone, Arg)]
-#[arg(positional = "HASH")]
+#[arg(
+    positional = "HASH",
+    missing = "`-` reads hashes from stdin, e.g. piped from `mdma search`"
+)]
 pub struct Hash(pub String);
 
 /// How many recent plays
 #[derive(Debug, Clone, Arg)]
-#[arg(long = "recent", metavar = "N")]
+#[arg(
+    long = "recent",
+    metavar = "N",
+    missing = "give how many plays to show"
+)]
 pub struct Recent(pub u32);
 
 /// Which plays
@@ -110,7 +120,9 @@ fn a_missing_positional_shows_the_command_usage() {
     let e = usage_error(cli! { play });
     assert_eq!(
         e.to_string(),
-        "expected `HASH`, pass `--help` for usage information\n\nUsage: mdma play HASH"
+        "expected `HASH`, pass `--help` for usage information\n\
+         `-` reads hashes from stdin, e.g. piped from `mdma search`\n\n\
+         Usage: mdma play HASH"
     );
     assert_eq!(
         e.message(),
@@ -118,7 +130,7 @@ fn a_missing_positional_shows_the_command_usage() {
     );
     assert_eq!(e.command(), ["play"]);
     assert_eq!(e.usage(), "Usage: mdma play HASH");
-    assert!(e.hints().is_empty());
+    assert_eq!(e.hints(), [HASH_HINT]);
     assert_eq!(e.suggestion(), None);
 }
 
@@ -275,6 +287,85 @@ fn a_leafs_error_gets_no_group_suggestion() {
     let e = usage_error(cli! { queue rm });
     assert_eq!(e.command(), ["queue", "rm"]);
     assert_eq!(e.suggestion(), None);
+}
+
+// --- #35: `missing = "…"`, applied by the App after the parse -----------------
+
+#[test]
+fn a_missing_option_gets_its_hint() {
+    let e = usage_error(cli! { recent });
+    assert_eq!(e.hints(), ["give how many plays to show"]);
+    assert_eq!(
+        e.to_string(),
+        "expected `--recent=N`, pass `--help` for usage information\n\
+         give how many plays to show\n\nUsage: mdma recent --recent=N"
+    );
+}
+
+#[test]
+fn an_alternation_gets_every_named_branchs_hint() {
+    let e = usage_error(cli! { plays });
+    assert_eq!(e.hints(), [HASH_HINT, "give how many plays to show"]);
+    assert_eq!(
+        e.to_string(),
+        "expected `HASH` or `--recent=N`, pass `--help` for usage information\n\
+         `-` reads hashes from stdin, e.g. piped from `mdma search`\n\
+         give how many plays to show\n\n\
+         Usage: mdma plays (HASH | --recent=N)"
+    );
+}
+
+#[test]
+fn a_hinted_type_still_parses_every_branch() {
+    let Ok(((), plays)) = app().parse(cli! { plays abc }) else {
+        panic!("parses")
+    };
+    assert_eq!(plays.path(), ["plays"]);
+    assert!(app().parse(cli! { plays --recent 3 }).is_ok());
+    // An optional parameter over a hinted type is `None` when absent.
+    assert!(app().parse(cli! { maybe }).is_ok());
+}
+
+#[test]
+fn a_hint_does_not_change_help() {
+    let out = app()
+        .parse(cli! { play --help })
+        .err()
+        .expect("--help short-circuits")
+        .unwrap_stdout();
+    assert!(out.contains("Usage: mdma play HASH\n"), "{out}");
+    assert!(!out.contains("[HASH]"), "{out}");
+    assert!(!out.contains("stdin"), "{out}");
+}
+
+#[test]
+fn a_rejected_value_gets_no_hint() {
+    let e = usage_error(cli! { recent --recent many });
+    assert!(e.hints().is_empty(), "{:?}", e.hints());
+    assert!(e.message().starts_with("couldn't parse"), "{}", e.message());
+}
+
+#[test]
+fn hints_do_not_leak_between_parses() {
+    // The first parse records `Hash`'s hint; the second never evaluates it.
+    let _ = usage_error(cli! { play });
+    let e = usage_error(cli! { queue wipf });
+    assert!(e.hints().is_empty(), "{:?}", e.hints());
+    // … nor through a run.
+    assert_eq!(app().run_with_args(cli! { play }, |()| Ok(Ctx)), 2);
+    let e = usage_error(cli! { recent });
+    assert_eq!(e.hints(), ["give how many plays to show"]);
+}
+
+#[test]
+fn a_types_parser_alone_shows_no_hint() {
+    // The hint belongs to the App: bpaf's message, untouched.
+    let e = <Hash as Arg>::parser()
+        .to_options()
+        .run_inner(&[] as &[&str])
+        .expect_err("missing")
+        .unwrap_stderr();
+    assert_eq!(e, "expected `HASH`, pass `--help` for usage information");
 }
 
 // --- a characterization of mdma-cli's two examples (#15) ----------------------

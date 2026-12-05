@@ -463,7 +463,10 @@ help/version/completion stay bpaf's `ParseFailure` inside `Stop::Output`, and
 How the facts are gathered (ADR-021): every mounted node records itself on a **trail** through
 a hidden `pure` marker at the front of its inner parser, which bpaf runs only once the node's
 word matched, and captures its usage line when it is built. The deepest node reached names the
-error's command and usage line; argv is never re-scanned. Where hicli still reads bpaf's prose
+error's command and usage line; argv is never re-scanned. A spelled type's `missing = "…"`
+records `(item, hint)` in a thread-local the same way, through a `pure` marker bpaf runs while
+evaluating the type's parser; `App::parse`/`run_with_args` clear it before the parse and keep,
+after it, each hint whose item bpaf's "expected …" names. Where hicli still reads bpaf's prose
 — did bpaf already suggest, does an "expected" sentence name an item — it does so in one file,
 `src/bpaf_text.rs`, pinned by `tests/bpaf_contract.rs`.
 
@@ -474,7 +477,7 @@ bpaf's edge over clap: parsers are plain values; `run_inner(Args::from(&[...]))`
 (`unwrap_stderr()`/`unwrap_stdout()`) and `exit_code()`. `hicli` surfaces this via
 `App::parse`, which returns a `Stop` (ADR-021): help/version/completion as bpaf's
 `ParseFailure`, a usage error as a `UsageError` whose parts — bpaf's message, the command the
-parse reached, its usage line, hicli's suggestion — are each assertable, and whose `Display`
+parse reached, its usage line, the `missing` hints, hicli's suggestion — are each assertable, and whose `Display`
 is exactly what `App::run` prints. `Stop::exit_code`, `unwrap_stderr` and `unwrap_stdout`
 mirror bpaf's. `into_parser` / `exit_code_for` stay raw bpaf.
 
@@ -669,8 +672,9 @@ a default in a curried group; a top-level default; a default that also answers t
 typo suggestions inside curried groups (ADR-002's scope stands) (all ADR-011);
 `inventory`/`linkme` auto-registration (still rejected outright — discovery here is lexical and
 local, reading one module body or one file, not link-time collection); spelling keys beyond
-ADR-016's five and ADR-019's `env` (`fallback`/`default`, `some`, `hide`, guards, … — such a
-type stays in bpaf mode); tuple-struct composition, `Vec<T>` of an argument type, and an
+ADR-016's five, ADR-019's `env` and ADR-021's `missing` (`fallback`/`default`, `some`, `hide`,
+guards, … — such a type stays in bpaf mode); a const path or a `{command}` placeholder for
+`missing`; tuple-struct composition, `Vec<T>` of an argument type, and an
 override for a composite's heading (ADR-019); `Option` for a curried parameter or a group's
 `args` (ADR-019); an `# Arguments` override on a `#[command(default)]`; `#[arg(parser = …)]` for a
 type whose `bpaf` constructor was renamed (a three-line hand-written impl covers it); completion
@@ -699,7 +703,8 @@ glued form. This keeps the standard rule that a word starting with `-` is an opt
   `#[arg(complete = …)]` on a bpaf-mode multi-field struct or an enum, `#[derive(Arg)]` on a
   generic type, ADR-018's spelled rejections — a struct with several fields and no `FromStr`
   (one E0277), a newtype where neither the type nor its field has `FromStr` (E0599 naming both
-  bounds), a `FromStr` whose error is not `Display` —
+  bounds), a `FromStr` whose error is not `Display` — ADR-021's `missing` on a switch, an
+  optional shape or a composed struct, or as something other than a non-empty string literal,
   and ADR-008's attribute keys and examples slot — an unknown key, `name`/`hide` given twice, an
   empty name or alias, one with whitespace or a leading `-`, a repeated alias, an alias equal to the
   command's or the group's own name, an examples heading with nothing under it —
