@@ -57,6 +57,62 @@ from clean (`cargo-polylith`) to monolithic (`mdma-cli`, 7292 lines in one file;
    subcommand's name is forwarded to the child verbatim, so a global must *precede* the
    external's name (`app --home x foo`, never `app foo --home x`).
 
+## Signals: where hicli is outgrowing bpaf
+
+ADR-016 §9 says to revisit replacing bpaf's runtime only on real pain. This list is that
+evidence. Add an entry when a bpaf limit costs hicli a workaround. Remove it when bpaf lifts
+the limit and the workaround is deleted. Each entry gives the limit, where it hit, and hicli's
+current workaround.
+
+1. **bpaf's error type is private.** `Message` cannot be inspected or extended; a failure is
+   only a rendered `Doc`.
+   - Hit: #34, #35, #15 (ADR-021), #26 (an error that names the value but not the option, on
+     hold).
+   - Workaround: `Stop`/`UsageError` keep hicli's additions as data beside bpaf's untouched
+     failure. The two remaining readings of bpaf's prose ("did you mean", "expected `X`") are
+     confined to `src/bpaf_text.rs` and pinned in `tests/bpaf_contract.rs`. ADR-018 names
+     spelled arguments in the derive layer; types bpaf spells still wait on #26.
+2. **`Meta` is not public API.**
+   - Hit: #11 (ADR-022), ADR-020 (is this value options-only?), ADR-011 (does a default have
+     items to list?).
+   - Workaround: hidden `Arg` consts set by the derive (`__POSITIONAL`, `__NAMED`); reading the
+     rendered usage (`has_positional`, `usage_fragment`, in `bpaf_text.rs`); a
+     `with_group_help` probe (`mount_default`).
+3. **Help flags always render under "Available options:".** `-h, --help` cannot join a
+   `group_help` section.
+   - Hit: #45.
+   - Workaround: a lone composed parameter drops its heading (`__parser_alone`, ADR-022). A
+     composed parameter beside a positional one still orphans `-h`.
+4. **Usage-line wrapping breaks at style boundaries** and starts continuations at column zero
+   (bpaf#471).
+   - Hit: #30 (ADR-013 §4).
+   - Workaround: hicli lays out and re-styles lines over 100 columns itself
+     (`help::layout`/`styled`), until bpaf fixes it.
+5. **A "missing" message cannot be customised, and `fallback_with` breaks the alternation
+   merge.** A custom error wins over the merged "expected A or B".
+   - Hit: #35 (ADR-021 §4).
+   - Workaround: the `missing` hint is applied by the App after the parse.
+6. **"Expected" lists at most two items** ("`A`, `B`, or more").
+   - Hit: #35.
+   - Workaround: none. A third branch's hint is not shown.
+7. **A subcommand runs before top-level leftovers are rejected, and the error has no
+   position.**
+   - Hit: #34.
+   - Workaround: none. A mistyped global before the command word shows the command's usage
+     line.
+8. **The positionals-last invariant is checked only when help renders**, as a panic in any
+   build.
+   - Hit: #11.
+   - Workaround: compile-time assertions for derived types (ADR-022); a debug-build help render
+     at fold time for hand-written ones.
+9. **Suspected, unverified: `damerau_levenshtein` (`meta_youmean.rs`) may compute wrong
+   distances.** It indexes with stride `a_len` rather than `a_len + 1`, so cells may overlap,
+   and it does not reset its transposition state per row. Its threshold (< 4 edits, < the
+   shorter length) also never answers short words.
+   - Hit: #15.
+   - Workaround: hicli's own rule (ADR-002 amendment) wherever bpaf is silent. Not reported
+     upstream; the maintainer decides whether to file it.
+
 ## The framework API
 
 Commands are functions (ADR-004, ADR-005): a consumer never implements a trait or
@@ -181,14 +237,39 @@ impl<G: 'static, Ctx: 'static> App<G, Ctx> {
 
     // --- test seams (in-process, no subprocess) ---
     pub fn into_parser(self) -> bpaf::OptionParser<(G, Invocation<Ctx>)>;
-    pub fn parse<I, S>(self, args: I) -> Result<(G, Invocation<Ctx>), bpaf::ParseFailure>
-    where I: IntoIterator<Item = S>, S: Into<String>;   // takes `cli! { … }` by value
+    pub fn parse<I, S>(self, args: I) -> Result<(G, Invocation<Ctx>), Stop>
+    where I: IntoIterator<Item = S>, S: Into<String>;   // takes `cli! { … }` by value (ADR-021)
     pub fn run_with_args<I, S>(self, args: I, mk_ctx: impl FnOnce(G) -> Result<Ctx, Failure>) -> u8
     where I: IntoIterator<Item = S>, S: Into<String>;   // the whole run path, argv supplied
     pub fn complete<I, S>(self, args: I) -> Vec<String>
     where I: IntoIterator<Item = S>, S: Into<String>;   // the completion-level test seam (ADR-006)
 }
-pub fn exit_code_for(f: &bpaf::ParseFailure) -> u8;    // Stderr => 2 (usage), else 0
+pub fn exit_code_for(f: &bpaf::ParseFailure) -> u8;    // Stderr => 2 (usage), else 0 — for into_parser
+
+/// Why a parse produced no `Invocation` (ADR-021).
+pub enum Stop {
+    Usage(UsageError),           // exit 2, printed `Error: …`
+    Output(bpaf::ParseFailure),  // help/version/completion, bpaf's own, exit 0
+}
+impl Stop {
+    pub fn exit_code(&self) -> u8;
+    pub fn unwrap_stderr(self) -> String;   // = UsageError's Display; panics on Output
+    pub fn unwrap_stdout(self) -> String;   // panics on Usage
+    pub fn into_bpaf(self) -> bpaf::ParseFailure;   // bpaf's own, untouched
+}
+/// bpaf's sentence, and what hicli knows about it. No `std::error::Error`:
+/// `?` must not turn it into a runtime failure (ADR-012).
+pub struct UsageError { /* bpaf's failure, hints, suggestion, command path, usage line */ }
+impl UsageError {
+    pub fn message(&self) -> String;              // bpaf's sentence
+    pub fn hints(&self) -> &[&'static str];       // `missing` hints (#35)
+    pub fn suggestion(&self) -> Option<&'static str>;  // hicli's `did you mean` (#15)
+    pub fn command(&self) -> &[&'static str];     // the deepest command reached
+    pub fn usage(&self) -> String;                // its usage line (#34)
+    pub fn into_bpaf(self) -> bpaf::ParseFailure;
+    pub fn as_bpaf(&self) -> &bpaf::ParseFailure;
+}
+impl Display for UsageError { /* message, hints, did you mean, blank line, usage */ }
 
 /// An installable completion script (ADR-009). `#[non_exhaustive]`; a
 /// `#[derive(Choice)]` (ADR-016), so it parses from and displays as its
@@ -211,9 +292,9 @@ pub fn completion_script(shell: Shell, bin: &str) -> String;
   during this fold, from the names on the way down, which is what lets `event
   create` and `id create` disambiguate in a test without running either.
 - **Globals + context:** top-level parser yields `(G, Invocation<Ctx>)`; `App::run` hands
-  `G` to `mk_ctx`, then `invocation.run(&ctx)`. Maps `ParseFailure` → 2/0 and the
+  `G` to `mk_ctx`, then `invocation.run(&ctx)`. Maps a `Stop` → 2/0 and the
   command's outcome → `Success`'s code (silent) or `Failure`'s code (2 usage / 1 runtime,
-  message to stderr). `hicli` never calls `std::process::exit`: every path
+  message to stderr; a `Failure::Usage` is followed by the command's usage line, ADR-021). `hicli` never calls `std::process::exit`: every path
   returns a code (or, from `App::run` itself, an `ExitCode`) to the consumer's
   `main`. An expensive context part is built lazily by the consumer (ADR-014):
   a `OnceLock` behind a `Ctx` method the command calls with `?`; `mk_ctx` never
@@ -351,7 +432,8 @@ and the ADR-005 spike (2026-09-17, see each ADR's "Consequences"):**
   parser-of-parser with a confusing `Clone` error downstream; the trailing comma
   (`construct!(a(),)`) is what yields the bare `A`. Arity 0 is `pure(())`.
 - **bpaf's positionals-last rule leaks into a `#[command]` function's parameter
-  order**, and the macro cannot check it: since arguments are composed with
+  order** (checked at compile time for derived types since ADR-022; what follows
+  still holds for hand-written and bpaf-mode ones): since arguments are composed with
   `construct!` in declaration order, an argument struct containing a positional
   must be declared *after* every struct that doesn't (switches/options first,
   positionals last — see the Risks section and `EventRef`/`ShareOpts` in
@@ -366,12 +448,38 @@ and the ADR-005 spike (2026-09-17, see each ADR's "Consequences"):**
   the attribute exists, so the whole class of failure moved from runtime to
   compile time (ADR-005).
 
+### `App::parse` returns `Stop`, not bpaf's `ParseFailure`
+
+bpaf is re-exported, not wrapped — except here, for two reasons. (1) hicli adds facts to a
+usage error that bpaf does not have: the command the parse reached and its usage line (#34),
+hints for missing arguments (#35), a suggestion (#15/ADR-002). Kept as data, a test asserts
+each one and a consumer can render them its own way; merged into bpaf's `Doc` they would be
+text inside an upstream string. (2) bpaf's error type (`Message`) is private, so the only way
+to extend bpaf's failure would be to rewrite its prose. bpaf's own failure is never hidden:
+`UsageError::into_bpaf`/`as_bpaf` and `Stop::into_bpaf` return it untouched,
+help/version/completion stay bpaf's `ParseFailure` inside `Stop::Output`, and
+`App::into_parser` remains raw bpaf.
+
+How the facts are gathered (ADR-021): every mounted node records itself on a **trail** through
+a hidden `pure` marker at the front of its inner parser, which bpaf runs only once the node's
+word matched, and captures its usage line when it is built. The deepest node reached names the
+error's command and usage line; argv is never re-scanned. A spelled type's `missing = "…"`
+records `(item, hint)` in a thread-local the same way, through a `pure` marker bpaf runs while
+evaluating the type's parser; `App::parse`/`run_with_args` clear it before the parse and keep,
+after it, each hint whose item bpaf's "expected …" names. Where hicli still reads bpaf's prose
+— did bpaf already suggest, does an "expected" sentence name an item — it does so in one file,
+`src/bpaf_text.rs`, pinned by `tests/bpaf_contract.rs`.
+
 ## Testability (first-class, in-process)
 
 bpaf's edge over clap: parsers are plain values; `run_inner(Args::from(&[...]))` returns
 `Result<T, ParseFailure>` with **no process side effects** — `ParseFailure` exposes rendered text
 (`unwrap_stderr()`/`unwrap_stdout()`) and `exit_code()`. `hicli` surfaces this via
-`App::parse` / `into_parser` / `exit_code_for`.
+`App::parse`, which returns a `Stop` (ADR-021): help/version/completion as bpaf's
+`ParseFailure`, a usage error as a `UsageError` whose parts — bpaf's message, the command the
+parse reached, its usage line, the `missing` hints, hicli's suggestion — are each assertable, and whose `Display`
+is exactly what `App::run` prints. `Stop::exit_code`, `unwrap_stderr` and `unwrap_stdout`
+mirror bpaf's. `into_parser` / `exit_code_for` stay raw bpaf.
 
 **Five layers:** L1 an argument struct's own `#[derive(Bpaf)]`-generated parser (assert fields) —
 tested **once per shared struct**, not once per command that uses it, which is the whole point of
@@ -409,7 +517,7 @@ mapped to a test function. `hicli` ships two macros:
   a double-quoted literal `"My Event"`; single-token args need no quotes (`event create x`).
 - **`cli_test! { … }`** — generates a `#[test]` per case; each case's left side is the typed
   command-line tokens (same form as `cli!`), parsed via a consumer-provided `app()` builder, and
-  the `Result<(G, Invocation<Ctx>), ParseFailure>` is handed to the closure — `path()` disambiguates
+  the `Result<(G, Invocation<Ctx>), Stop>` is handed to the closure — `path()` disambiguates
   two commands of the same name in different groups. The tokens *are* the test's documentation:
   ```rust
   cli_test! {
@@ -420,7 +528,7 @@ mapped to a test function. `hicli` ships two macros:
       },
       missing_name_usage: { event create x } => |r| {
           let e = r.unwrap_err();
-          assert_eq!(hicli::exit_code_for(&e), 2);
+          assert_eq!(e.exit_code(), 2);
           assert!(e.unwrap_stderr().contains("NAME"));
       },
   }
@@ -467,16 +575,23 @@ shell. Only hicli's own failure to run the binary at all is a `Failure`.
 
 bpaf has built-in suggestions for both misspelled commands (since 0.5.1) and flags (since 0.7.10)
 — no categorical regression; exact parity with clap's threshold/phrasing not guaranteed.
-1. **Golden matrix** in tests (via `cli!`/`cli_test!` + `unwrap_stderr()`): misspelled
-   top-level/nested commands, long flags, short/long confusion — assert stderr names the target.
-2. **Gap-closer using the same registry:** on `Err(ParseFailure::Stderr)` with no suggestion, run
-   an edit-distance pass (`strsim::osa_distance`; one edit under six letters, two from six —
-   see ADR-002's 2026-11-09 amendment) over the registered **top-level command names**, applied to
-   the command position only, and append `` did you mean `<name>`? ``. Nested commands and flags
-   are covered by bpaf's own suggestions (see the ADR `suggestion-registry-is-top-level-only`).
-   The `(name, help)` pair supplied at registration feeds help and completion, rendered by
-   bpaf from the `command(name).help(help)` registrations; the top-level name list feeds the
-   suggestion gap-closer, and nothing else reads it.
+1. **Golden matrix** in tests (via `cli!`/`cli_test!` + `UsageError::message()` /
+   `suggestion()`): misspelled top-level/nested commands, long flags, short/long confusion —
+   assert the error names the target.
+2. **hicli's suggestion at every command position, where bpaf said nothing** (ADR-021 §3):
+   on a usage error whose message has no suggestion, an edit-distance pass
+   (`strsim::osa_distance`; one edit under six letters, two from six — ADR-002's 2026-11-09
+   amendment) answers the word typed where a command goes. If the parse reached no command, it
+   is ADR-002's argv pass over the registered **top-level command names**, command position
+   only. If the deepest node it reached is a plain group without a default, it is that
+   group's listed children, against the word after the group's name — recorded by the group
+   while bpaf parsed, never re-scanned. An exact alias or hidden name gets none, and only a
+   listed canonical name is ever offered. Curried and options groups write their own messages
+   (#27, ADR-020); a group with a default reads the word as the default's (ADR-011); flags are
+   bpaf's. The result is `UsageError::suggestion()`, rendered as `` did you mean `<name>`? ``
+   on a line of its own below bpaf's message — in `App::parse`'s error as in `App::run`'s
+   output. bpaf's own suggestions are never rewritten; its threshold never answers a short word
+   (`r` → `rm`), which is the gap this closes.
 
 ## v1 scope (subtractive)
 
@@ -557,8 +672,9 @@ a default in a curried group; a top-level default; a default that also answers t
 typo suggestions inside curried groups (ADR-002's scope stands) (all ADR-011);
 `inventory`/`linkme` auto-registration (still rejected outright — discovery here is lexical and
 local, reading one module body or one file, not link-time collection); spelling keys beyond
-ADR-016's five and ADR-019's `env` (`fallback`/`default`, `some`, `hide`, guards, … — such a
-type stays in bpaf mode); tuple-struct composition, `Vec<T>` of an argument type, and an
+ADR-016's five, ADR-019's `env` and ADR-021's `missing` (`fallback`/`default`, `some`, `hide`,
+guards, … — such a type stays in bpaf mode); a const path or a `{command}` placeholder for
+`missing`; tuple-struct composition, `Vec<T>` of an argument type, and an
 override for a composite's heading (ADR-019); `Option` for a curried parameter or a group's
 `args` (ADR-019); an `# Arguments` override on a `#[command(default)]`; `#[arg(parser = …)]` for a
 type whose `bpaf` constructor was renamed (a three-line hand-written impl covers it); completion
@@ -587,7 +703,8 @@ glued form. This keeps the standard rule that a word starting with `-` is an opt
   `#[arg(complete = …)]` on a bpaf-mode multi-field struct or an enum, `#[derive(Arg)]` on a
   generic type, ADR-018's spelled rejections — a struct with several fields and no `FromStr`
   (one E0277), a newtype where neither the type nor its field has `FromStr` (E0599 naming both
-  bounds), a `FromStr` whose error is not `Display` —
+  bounds), a `FromStr` whose error is not `Display` — ADR-021's `missing` on a switch, an
+  optional shape or a composed struct, or as something other than a non-empty string literal,
   and ADR-008's attribute keys and examples slot — an unknown key, `name`/`hide` given twice, an
   empty name or alias, one with whitespace or a leading `-`, a repeated alias, an alias equal to the
   command's or the group's own name, an examples heading with nothing under it —
@@ -684,14 +801,16 @@ glued form. This keeps the standard rule that a word starting with `-` is an opt
   when `#[derive(Bpaf)]` itself rejects an argument struct, are reported through `bpaf_derive`, one
   layer removed from `#[command]`'s own diagnostics. **Win = locality + testability + structural
   de-duplication, not zero cost.**
-- **bpaf's positionals-last rule becomes a `#[command]` parameter-order rule the macro cannot
-  enforce.** Argument structs are composed with `construct!` in declaration order, so a struct
-  containing a positional must be the last one in the signature that has one; getting this wrong
-  is a panic from `bpaf` when `--help` renders (in any build; hicli renders it once at fold time in
-  debug builds so the first debug run or test hits it, #11), not a compile error from `#[command]` — it has no
-  way to see inside `EventDir`/`ShareOpts` to know which is which. Mitigated by convention (declare
-  switches/options first, positionals last) and by the example CLI + moniker's real argument
-  structs exercising the rule, not by the macro catching it.
+- **bpaf's positionals-last rule becomes a `#[command]` parameter-order rule.** Argument structs
+  are composed with `construct!` in declaration order, so a struct containing a positional must
+  come after every struct with an option; `bpaf` itself checks it only when `--help` renders, and
+  panics (in any build). **For derived types it is a compile error** (ADR-022, #11): the derive
+  sets hidden `Arg::__POSITIONAL`/`__NAMED` consts (a composed struct ORs its fields' and asserts
+  its own field order), and `#[command]` emits one item-level `const` assertion per pair of parsed
+  parameters, naming both and saying which to move. **For hand-written and bpaf-mode types it is a
+  debug-build panic at fold time**: they claim nothing (both consts default to `false`), so hicli
+  renders `--help` once when the tree is built in a debug build, and the first debug run or test
+  hits it.
 - **bpaf vs clap UX — two known deltas:** help text not byte-identical (target semantic
   equivalence); globals live at the top level, accepted anywhere; a subtree's options are an
   options-only `#[group(args = T)]` (ADR-020), accepted anywhere after the group's name, received

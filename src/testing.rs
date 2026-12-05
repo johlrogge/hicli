@@ -10,7 +10,7 @@ pub fn run_case<G, Ctx, F>(app: crate::App<G, Ctx>, args: Vec<String>, check: F)
 where
     G: 'static,
     Ctx: 'static,
-    F: FnOnce(Result<(G, crate::Invocation<Ctx>), bpaf::ParseFailure>),
+    F: FnOnce(Result<(G, crate::Invocation<Ctx>), crate::Stop>),
 {
     check(app.parse(args));
 }

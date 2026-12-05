@@ -8,7 +8,7 @@ version is `README.md`; the design is in `docs/adr/`.
 
 ```toml
 [dependencies]
-hicli = "0.8"   # that is all: no bpaf line needed
+hicli = "0.9"   # that is all: no bpaf line needed
 ```
 
 ```rust,no_run
@@ -215,6 +215,7 @@ type's doc comment's first paragraph is its help row in every command that takes
 | `long = "name"`, `short = 'c'` | an option, alone or together. Bare `long` is `--sort-by` |
 | `metavar = "N"` | the option's value name. Required, except for a `bool` switch |
 | `env = "VAR"` | environment fallback, shown in help; an exported empty variable is unset. Options with a value only |
+| `missing = "hint"` | a line after bpaf's "expected …" when this argument is missing, alternatives included (section 10). A string literal; required arguments only |
 | `complete = f` / `files` / `dirs` | completion (section 9) |
 
 What is inside decides the rest: `T(Option<V>)` is optional, `T(Vec<V>)` repeats
@@ -332,6 +333,8 @@ fn main() {
 ```text
 $ playr sort bmp
 Error: couldn't parse `bmp`: `KEY`: expected `bpm`, `title` or `artist`; did you mean `bpm`?
+
+Usage: playr sort KEY
 ```
 
 clap: `#[derive(ValueEnum)]`.
@@ -373,7 +376,9 @@ fn main() {
 }
 ```
 
-A command takes a composed struct as one parameter (`fn export(a: ExportArgs)`). A
+A command takes a composed struct as one parameter (`fn export(a: ExportArgs)`). As its
+only parameter, the struct's heading is dropped and its rows join `-h, --help` under
+"Available options:"; beside other parameters it keeps the heading. A
 fallback is an `Option` defaulted in `mk_ctx`. clap: `#[command(flatten)]` is a composed
 struct; `global = true` is `globals:`.
 
@@ -444,13 +449,92 @@ Install with `playr generate-completions zsh > ~/.zfunc/_playr`. clap: `clap_com
 
 ## 10. Testing, in-process
 
-No subprocess, no golden files. `App::parse` returns `(globals, Invocation)` or the error
-that would be printed (`unwrap_stderr()`; `unwrap_stdout()` for `--help`).
-`exit_code_for(&e)` is 2 for usage and 0 for help. `cli!` turns typed words into an argv
-(whitespace separates words; `"My Event"` is one). `cli_test!` writes one `#[test]` a line.
+No subprocess, no golden files. `App::parse` returns `(globals, Invocation)` or a `Stop`:
+`Stop::Usage(UsageError)` for a usage error, `Stop::Output(..)` for `--help`, `--version` and
+completion (bpaf's own). `e.exit_code()` is 2 for usage and 0 for output; `unwrap_stderr()`
+is the error exactly as `run` prints it (minus `Error: `), `unwrap_stdout()` the help.
+`cli!` turns typed words into an argv (whitespace separates words; `"My Event"` is one).
+`cli_test!` writes one `#[test]` a line.
+
+A usage error prints bpaf's message, one line per `missing` hint, hicli's `did you mean`
+on a line of its own (only where bpaf suggested nothing, at the top level or in a group), a
+blank line, and the usage line of the command the parse reached:
+
+```text
+$ mdma queue r
+Error: expected `COMMAND ...`, got `r`. Pass `--help` for usage information
+did you mean `rm`?
+
+Usage: mdma queue COMMAND ...
+```
+
+Each part is a value too, so assert one fact at a time:
+
+| `UsageError::` | gives |
+|---|---|
+| `message()` | bpaf's sentence: `` expected `NAME`, pass `--help` for usage information `` |
+| `suggestion()` | hicli's `did you mean`: `Some("rm")`, `None` when bpaf suggested |
+| `command()` | the deepest command reached: `["playback", "set-output"]`, empty at the top |
+| `usage()` | its usage line: `"Usage: playr playback set-output NAME"` |
+| `hints()` | the `missing = ".."` lines of the arguments bpaf expected |
+| `into_bpaf()` / `as_bpaf()` | bpaf's `ParseFailure`, untouched |
+
+A command's `Failure::Usage` is printed the same way, with that command's usage line.
+
+`missing = ".."` says what to do when a required spelled argument is absent. The App adds
+it after the parse, so in an alternation every branch bpaf names gets its line, and the
+type's parser run on its own shows bpaf's message only:
 
 ```rust
-# use hicli::{app, cli, cli_test, command, exit_code_for, App, Arg};
+# use hicli::{app, cli, command, App, Arg, Stop};
+# use hicli::bpaf::{construct, pure, Parser};
+# struct Ctx;
+/// A content hash, or `-` for stdin
+#[derive(Debug, Clone, Arg)]
+#[arg(positional = "HASH", missing = "`-` reads hashes from stdin")]
+pub struct Hash(pub String);
+
+/// How many recent plays
+#[derive(Debug, Clone, Arg)]
+#[arg(long = "recent", metavar = "N", missing = "give how many plays to show")]
+pub struct Recent(pub u32);
+
+/// Which plays: a hash, or the most recent
+#[derive(Debug, Clone)]
+pub enum Which { Hash(Hash), Recent(Recent) }
+impl Arg for Which {
+    fn parser() -> impl Parser<Self> {
+        let hash = <Hash as Arg>::parser().map(Which::Hash);
+        let recent = <Recent as Arg>::parser().map(Which::Recent);
+        construct!([hash, recent])
+    }
+}
+
+/// show plays
+#[command]
+fn plays(which: Which, ctx: &Ctx) {}
+
+# fn main() {
+let app: App<(), Ctx> = app! { globals: pure(()), commands: [plays] };
+let Err(Stop::Usage(e)) = app.bin_name("mdma").parse(cli! { plays }) else { panic!() };
+assert_eq!(e.hints(), ["`-` reads hashes from stdin", "give how many plays to show"]);
+assert_eq!(
+    e.to_string(),
+    "expected `HASH` or `--recent=N`, pass `--help` for usage information\n\
+     `-` reads hashes from stdin\n\
+     give how many plays to show\n\
+     \n\
+     Usage: mdma plays (HASH | --recent=N)"
+);
+# }
+```
+
+- The hint matches bpaf's item: `HASH`, `--recent=N`; a metavar that is not all capitals
+  is bpaf's `<meta>`. bpaf names at most two alternatives, so a third's hint is not shown.
+- Refused at compile time on a switch, an `Option`/`Vec` inside, and a composed struct.
+
+```rust
+# use hicli::{app, cli, cli_test, command, App, Arg, Stop};
 # use hicli::bpaf::pure;
 # struct Ctx;
 # /// An audio output device
@@ -467,9 +551,9 @@ fn app() -> App<(), Ctx> {
 cli_test! {
     app: app();
     needs_a_name: { set-output } => |r| {
-        let e = r.err().expect("a usage error");
-        assert_eq!(exit_code_for(&e), 2);
-        assert_eq!(e.unwrap_stderr(), "expected `NAME`, pass `--help` for usage information");
+        let Err(Stop::Usage(e)) = r else { panic!("a usage error") };
+        assert_eq!(e.message(), "expected `NAME`, pass `--help` for usage information");
+        assert_eq!(e.command(), ["set-output"]);
     },
 }
 
@@ -477,6 +561,13 @@ cli_test! {
 // By hand; `.bin_name("playr")` makes usage lines read as `run` prints them.
 let (_globals, invocation) = app().bin_name("playr").parse(cli! { set-output hdmi }).unwrap();
 assert_eq!(invocation.path(), ["set-output"]);
+
+let e = app().bin_name("playr").parse(cli! { set-output }).err().expect("a usage error");
+assert_eq!(e.exit_code(), 2);
+assert_eq!(
+    e.unwrap_stderr(),
+    "expected `NAME`, pass `--help` for usage information\n\nUsage: playr set-output NAME"
+);
 # }
 ```
 
@@ -490,9 +581,38 @@ assert_eq!(invocation.path(), ["set-output"]);
    (`Filters` writes `filters()`). A `#[command] fn filters` in the same module is E0428,
    "the name `filters` is defined multiple times". Name types for what they carry
    (`FilterArgs`), not for a command.
-2. **Positionals last**, in a command's parameters and a struct's fields. A debug build
-   panics the first time the app runs; a release build when `--help` renders. Flags can
-   still go anywhere on the command line.
+2. **Positionals last**, in a command's parameters and a struct's fields. For types
+   `#[derive(Arg)]` spelled or composed it is a compile error, at the one to move:
+
+   ```text
+   fn create(name: Name, force: Force, ctx: &Ctx) {}
+   // error[E0080]: evaluation panicked: `force: Force` is an option, but it comes after
+   // `name: Name`, which takes a positional: bpaf reads a command's options before its
+   // positionals, so move `force` before `name`
+   ```
+
+   A hand-written or `#[derive(Bpaf)]` type claims nothing: a debug build panics the
+   first time the app runs, a release build when `--help` renders. Flags can still go
+   anywhere on the command line.
+
+   ```compile_fail
+   # use hicli::{command, Arg};
+   # struct Ctx;
+   /// The event's name
+   #[derive(Debug, Clone, Arg)]
+   #[arg(positional = "NAME")]
+   pub struct Name(pub String);
+
+   /// Overwrite an existing event
+   #[derive(Debug, Clone, Arg)]
+   #[arg(long, short = 'f')]
+   pub struct Force(pub bool);
+
+   /// create an event
+   #[command]
+   fn create(name: Name, force: Force, ctx: &Ctx) {}
+   # fn main() {}
+   ```
 3. **`missing_docs` on composed structs.** A struct doc is a heading and a field doc an
    override, so an undocumented one is deliberate: `#[allow(missing_docs)]` on them. A
    command, group or spelled type with no doc comment is a compile error.

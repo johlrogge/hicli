@@ -24,7 +24,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use hicli::bpaf::{construct, long, pure, Bpaf, ParseFailure, Parser};
-use hicli::{app, cli, command, exit_code_for, group, App, Arg, Failure, Outcome};
+use hicli::{app, cli, command, group, App, Arg, Failure, Outcome, Stop, UsageError};
 
 // --- the consumer's argument types --------------------------------------------
 
@@ -270,23 +270,25 @@ fn path(args: &[&str]) -> Vec<&'static str> {
     }
 }
 
-/// The usage error for `args`, asserting it is one (stderr, exit code 2).
-fn usage_error(args: &[&str]) -> String {
+/// The usage error for `args`, asserting it is one.
+fn usage_error_of(args: &[&str]) -> UsageError {
     match app().parse(args.iter().copied()) {
         Ok((_, inv)) => panic!("{args:?} parsed, as {:?}", inv.path()),
-        Err(e @ ParseFailure::Stderr(..)) => {
-            assert_eq!(exit_code_for(&e), 2, "{args:?}");
-            e.unwrap_stderr()
-        }
+        Err(Stop::Usage(e)) => e,
         Err(e) => panic!("{args:?}: not a usage error: {e:?}"),
     }
+}
+
+/// The message of the usage error for `args`, asserting it is one.
+fn usage_error(args: &[&str]) -> String {
+    usage_error_of(args).message()
 }
 
 /// The help page for `args` (which end in `--help`).
 fn help(args: &[&str]) -> String {
     match app().parse(args.iter().copied()) {
         Ok((_, inv)) => panic!("{args:?} parsed, as {:?}", inv.path()),
-        Err(e @ ParseFailure::Stdout(..)) => e.unwrap_stdout(),
+        Err(e @ Stop::Output(ParseFailure::Stdout(..))) => e.unwrap_stdout(),
         Err(e) => panic!("{args:?}: not help: {e:?}"),
     }
 }
@@ -476,6 +478,19 @@ fn a_second_positional_is_a_usage_error() {
         usage_error(&["search", "jazz", "extra"]),
         "`extra` is not expected in this context"
     );
+}
+
+/// A group with a default reads the word after its name as the default's
+/// (ADR-011), so hicli never answers it with a sibling's name (ADR-021 §3) —
+/// not even where the default takes no positional to read it as.
+#[test]
+fn a_group_with_a_default_gets_no_hicli_suggestion() {
+    let e = usage_error_of(&["archive", "empti"]);
+    assert_eq!(e.suggestion(), None);
+    assert_eq!(e.command(), ["archive"]);
+    let e = usage_error_of(&["search", "jazz", "extra"]);
+    assert_eq!(e.suggestion(), None);
+    assert_eq!(e.command(), ["search"]);
 }
 
 // --- help -----------------------------------------------------------------------

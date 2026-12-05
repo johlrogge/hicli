@@ -5,7 +5,7 @@
 //! `search`, which does not; everything but that one row is identical.
 
 use hicli::bpaf::{pure, Parser};
-use hicli::{app, cli, command, exit_code_for, App, Arg, ArgHelp, Choice};
+use hicli::{app, cli, command, App, Arg, ArgHelp, Choice, Stop};
 
 /// The shared context: nothing here runs a command.
 pub struct Ctx;
@@ -70,15 +70,18 @@ fn app() -> App<(), Ctx> {
 /// `app <args…>`'s help, which must exit 0.
 fn help_of(args: Vec<String>) -> String {
     let e = app().parse(args).err().expect("--help short-circuits");
-    assert_eq!(exit_code_for(&e), 0);
+    assert_eq!(e.exit_code(), 0);
     e.unwrap_stdout()
 }
 
 /// `app <args…>`'s usage error, which must exit 2.
 fn error_of(args: Vec<String>) -> String {
     let e = app().parse(args).err().expect("a usage error");
-    assert_eq!(exit_code_for(&e), 2);
-    e.unwrap_stderr()
+    assert_eq!(e.exit_code(), 2);
+    match e {
+        Stop::Usage(e) => e.message(),
+        Stop::Output(o) => panic!("not a usage error: {o:?}"),
+    }
 }
 
 #[test]

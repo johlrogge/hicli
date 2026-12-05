@@ -12,9 +12,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use hicli::bpaf::{positional, pure, Bpaf, Parser};
-use hicli::{
-    app, cli, cli_test, command, exit_code_for, App, Arg, Command, Failure, Outcome, Success,
-};
+use hicli::{app, cli, cli_test, command, App, Arg, Command, Failure, Outcome, Success};
 
 // --- the consumer's context and argument structs ------------------------------
 
@@ -221,7 +219,7 @@ cli_test! {
     // … and the underscored spelling is not a command.
     the_underscored_spelling_is_not_a_command: { add_admin "Jo" } => |r| {
         let e = r.err().expect("expected a parse failure");
-        assert_eq!(exit_code_for(&e), 2);
+        assert_eq!(e.exit_code(), 2);
     },
     // `#[command(name = "rm")]` wins over the ident.
     the_name_attribute_overrides_the_ident: { rm } => |r| {
@@ -230,7 +228,7 @@ cli_test! {
     },
     remove_admin_is_not_a_command: { "remove-admin" } => |r| {
         let e = r.err().expect("expected a parse failure");
-        assert_eq!(exit_code_for(&e), 2);
+        assert_eq!(e.exit_code(), 2);
     },
     // Arity 0 with a context.
     status_takes_no_arguments: { status } => |r| {
@@ -251,7 +249,7 @@ cli_test! {
     // usage errors.
     a_missing_positional_is_a_usage_error: { create "./ev" main } => |r| {
         let e = r.err().expect("expected a parse failure");
-        assert_eq!(exit_code_for(&e), 2);
+        assert_eq!(e.exit_code(), 2);
         assert!(e.unwrap_stderr().contains("TITLE"));
     },
 }
@@ -264,7 +262,7 @@ fn the_first_doc_line_is_the_command_help() {
         .parse(cli! { --help })
         .err()
         .expect("--help short-circuits with a ParseFailure");
-    assert_eq!(exit_code_for(&e), 0);
+    assert_eq!(e.exit_code(), 0);
     let out = e.unwrap_stdout();
     for word in [
         "create",
@@ -284,7 +282,7 @@ fn the_rest_of_the_doc_comment_becomes_details() {
         .parse(cli! { create --help })
         .err()
         .expect("--help short-circuits with a ParseFailure");
-    assert_eq!(exit_code_for(&e), 0);
+    assert_eq!(e.exit_code(), 0);
     let out = e.unwrap_stdout();
     // First line: the description (the heading of `create --help`).
     assert!(
@@ -362,7 +360,7 @@ fn a_hand_written_arg_is_an_argument_type_like_any_other() {
         .parse(cli! { annotate })
         .err()
         .expect("expected a parse failure");
-    assert_eq!(exit_code_for(&e), 2);
+    assert_eq!(e.exit_code(), 2);
     assert!(e.unwrap_stderr().contains("NOTE"));
 }
 

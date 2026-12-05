@@ -9,7 +9,7 @@
 //! output.
 
 use hicli::bpaf::Bpaf;
-use hicli::{app, command, exit_code_for, App, Arg};
+use hicli::{app, command, App, Arg};
 
 /// The (empty) shared context: only help is under test, nothing runs.
 pub struct Ctx;
@@ -81,7 +81,7 @@ fn help_of(args: &[&str]) -> String {
         .parse(args.iter().copied())
         .err()
         .expect("--help short-circuits with a ParseFailure");
-    assert_eq!(exit_code_for(&e), 0);
+    assert_eq!(e.exit_code(), 0);
     e.unwrap_stdout()
 }
 

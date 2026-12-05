@@ -1,0 +1,5 @@
+error: `missing` is what to say when the argument is absent, and a switch is never absent: it is `false`; remove `missing`
+ --> tests/ui/missing_on_switch.rs:7:25
+  |
+7 | #[arg(long = "verbose", missing = "say --verbose")]
+  |                         ^^^^^^^

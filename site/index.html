@@ -105,7 +105,7 @@
       <div class="cover__corner cover__corner--br" aria-hidden="true"></div>
 
       <div class="cover__top">
-        <p class="cover__grade">v0.8</p>
+        <p class="cover__grade">v0.9</p>
         <p class="cover__pencil" aria-hidden="true">name: <span class="cover__scrawl">playr</span></p>
       </div>
 
@@ -130,7 +130,7 @@
         <figure class="answer answer--install">
           <figcaption>Cargo.toml</figcaption>
 <pre><code><span class="t-h">[dependencies]</span>
-hicli = <span class="t-s">"0.8"</span></code></pre>
+hicli = <span class="t-s">"0.9"</span></code></pre>
         </figure>
 
         <ul class="links" aria-label="Project links">
@@ -138,7 +138,7 @@ hicli = <span class="t-s">"0.8"</span></code></pre>
           <li><a class="btn" href="https://crates.io/crates/hicli">crates.io</a></li>
           <li><a class="btn" href="https://github.com/johlrogge/hicli">GitHub</a></li>
         </ul>
-        <p class="fineprint">0.8, pre-1.0: a minor version may break things, and every break is listed in the changelog. MSRV: Rust 1.99.</p>
+        <p class="fineprint">0.9, pre-1.0: a minor version may break things, and every break is listed in the changelog. MSRV: Rust 1.99.</p>
       </div>
 
       <p class="cover__authors">#[command] <span aria-hidden="true">•</span> #[group] <span aria-hidden="true">•</span> app!</p>
@@ -366,6 +366,8 @@ pi.local: output is now hdmi</code></pre>
           <figure class="screen screen--small">
 <pre><code><span class="t-p">$ playr playback set-output HDMI</span>
 Error: couldn't parse `HDMI`: `NAME`: a name uses only a-z, 0-9 and -
+
+Usage: playr playback set-output NAME
 <span class="t-p">$ echo $?</span>
 2</code></pre>
           </figure>
@@ -520,8 +522,12 @@ Available commands:
     list           List the collection's roots
 <span class="t-p">$ playr collection list --dry-run</span>
 Error: `--dry-run` is not expected in this context
+
+Usage: playr collection list
 <span class="t-p">$ playr collection --dry-run list</span>
-Error: `collection list` does not accept `[--dry-run] [--depth=N]`</code></pre>
+Error: `collection list` does not accept `[--dry-run] [--depth=N]`
+
+Usage: playr collection (COMMAND ... | [--dry-run] [--depth=N] COMMAND ...)</code></pre>
           </figure>
         </div>
       </div>
@@ -806,8 +812,12 @@ Examples:
 
 <span class="t-p">$ playr sort key</span>
 Error: couldn't parse `key`: `KEY`: expected `bpm`, `title` or `artist`
+
+Usage: playr sort [--descending] KEY
 <span class="t-p">$ playr sort bmp</span>
-Error: couldn't parse `bmp`: `KEY`: expected `bpm`, `title` or `artist`; did you mean `bpm`?</code></pre>
+Error: couldn't parse `bmp`: `KEY`: expected `bpm`, `title` or `artist`; did you mean `bpm`?
+
+Usage: playr sort [--descending] KEY</code></pre>
           </figure>
         </div>
       </div>
@@ -847,8 +857,12 @@ Error: couldn't parse `bmp`: `KEY`: expected `bpm`, `title` or `artist`; did you
           <figure class="screen screen--small">
 <pre><code><span class="t-p">$ tracks take --limit 0</span>
 Error: couldn't parse `0`: `--limit`: must be at least 1
+
+Usage: tracks take --limit=N
 <span class="t-p">$ tracks take -l 0</span>
-Error: couldn't parse `0`: `--limit`: must be at least 1</code></pre>
+Error: couldn't parse `0`: `--limit`: must be at least 1
+
+Usage: tracks take --limit=N</code></pre>
           </figure>
         </div>
       </div>
@@ -863,9 +877,17 @@ Error: couldn't parse `0`: `--limit`: must be at least 1</code></pre>
           </p>
           <p>
             <strong>A field’s doc comment replaces its type’s help</strong>, so one type can read
-            differently in each struct. <strong>The struct’s doc comment is a heading</strong>
-            over its rows; a struct with none has no heading. A field with no doc comment keeps
-            its type’s row, which is why neither is required.
+            differently in each struct. A field with no doc comment keeps its type’s row,
+            which is why neither is required.
+          </p>
+          <p>
+            <strong>The struct’s doc comment is a heading</strong> over its rows when the struct
+            shares the page: beside another parameter, as the app’s globals (3.6) or as a
+            group’s options. A struct with no doc comment has no heading. When the struct is
+            a command’s only parameter, as <code>ExportArgs</code> is for <code>export</code>,
+            a heading would leave <code>-h, --help</code> alone below it, so the heading is
+            dropped and the rows join <code>-h, --help</code> under
+            <code>Available options:</code>.
           </p>
         </div>
         <div class="lesson__code stack">
@@ -903,22 +925,22 @@ Error: couldn't parse `0`: `--limit`: must be at least 1</code></pre>
 
       <div class="pair">
         <figure class="screen screen--small">
-          <figcaption>export --help</figcaption>
+          <figcaption>export --help: no heading, it is the only parameter</figcaption>
 <pre><code><span class="t-p">$ export --help</span>
 Export tracks
 
 Usage: export [--artist=NAME] [--lossless-format=FORMAT] [--output=DIR] [--unplayed]
               [--playlist=NAME]... [QUERY]
 
-<span class="t-hl">Export options</span>
+Available positional items:
+    QUERY                Free-text query
+
+Available options:
         --artist=NAME    Only tracks by this artist
         --lossless-format=FORMAT  Convert lossless sources to this [original, aiff]
         --output=DIR     <span class="t-hl">Where the export goes. Default: ./export/</span>
         --unplayed       Only tracks that were never played
         --playlist=NAME  A playlist to export
-    QUERY                Free-text query
-
-Available options:
     -h, --help           Prints help information</code></pre>
         </figure>
         <figure class="screen screen--small">
@@ -1078,8 +1100,12 @@ Available options:
 <span class="t-c"># …</span>
 <span class="t-p">$ PLAYR_NODE=pi.local:http playr ping</span>
 Error: couldn't parse: `--node` from `$PLAYR_NODE`: `http` is not a port number
+
+Usage: playr ping
 <span class="t-p">$ playr --node pi.local:http ping</span>
-Error: couldn't parse `pi.local:http`: `--node`: `http` is not a port number</code></pre>
+Error: couldn't parse `pi.local:http`: `--node`: `http` is not a port number
+
+Usage: playr ping</code></pre>
           </figure>
         </div>
       </div>
@@ -1183,7 +1209,7 @@ Error: couldn't parse `pi.local:http`: `--node`: `http` is not a port number</co
           </p>
           <ul class="checklist">
             <li><code>cli! { … }</code> turns the words you would type into an argv, and <code>cli_test!</code> writes one <code>#[test]</code> per line.</li>
-            <li><code>App::parse</code> returns the parsed globals and the selected command, or the error that would be printed.</li>
+            <li><code>App::parse</code> returns the parsed globals and the selected command, or a <code>Stop</code>: a <code>UsageError</code> (exit 2) or output such as <code>--help</code> (exit 0).</li>
             <li><code>App::run_with_args</code> runs everything and returns the exit code that <code>main</code> would.</li>
             <li><code>App::complete</code> returns what the shell would offer.</li>
             <li>Commands are ordinary functions, so you can call them directly.</li>
@@ -1195,7 +1221,7 @@ Error: couldn't parse `pi.local:http`: `--node`: `http` is not a port number</co
 <pre><code><span class="t-a">#[cfg(test)]</span>
 <span class="t-k">mod</span> tests {
     <span class="t-k">use</span> super::*;
-    <span class="t-k">use</span> hicli::{cli, cli_test, exit_code_for};
+    <span class="t-k">use</span> hicli::{cli, cli_test, Stop};
 
     cli_test! {
         app: app();
@@ -1205,9 +1231,10 @@ Error: couldn't parse `pi.local:http`: `--node`: `http` is not a port number</co
             assert_eq!(invocation.path(), [<span class="t-s">"playback"</span>, <span class="t-s">"stop"</span>]);
         },
         set_output_needs_a_name: { playback set-output } =&gt; |r| {
-            <span class="t-k">let</span> e = r.err().expect(<span class="t-s">"a usage error"</span>);
-            assert_eq!(exit_code_for(&amp;e), <span class="t-n">2</span>);
-            assert!(e.unwrap_stderr().contains(<span class="t-s">"NAME"</span>));
+            <span class="t-k">let</span> <span class="t-k">Err</span>(Stop::Usage(e)) = r <span class="t-k">else</span> { panic!(<span class="t-s">"a usage error"</span>) };
+            assert!(e.message().contains(<span class="t-s">"NAME"</span>));
+            assert_eq!(e.command(), [<span class="t-s">"playback"</span>, <span class="t-s">"set-output"</span>]);
+            assert_eq!(e.usage(), <span class="t-s">"Usage: playback set-output NAME"</span>);
         },
     }
 

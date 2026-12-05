@@ -10,7 +10,7 @@
 #![allow(missing_docs)]
 
 use hicli::bpaf::{Bpaf, Parser};
-use hicli::{app, cli, command, exit_code_for, group, App, Arg, Candidate, Choice};
+use hicli::{app, cli, command, group, App, Arg, Candidate, Choice, Stop};
 
 /// The shared context: nothing here runs a command.
 pub struct Ctx;
@@ -147,15 +147,18 @@ fn app() -> App<(), Ctx> {
 /// `app <args…>`'s help, which must exit 0.
 fn help_of(args: Vec<String>) -> String {
     let e = app().parse(args).err().expect("--help short-circuits");
-    assert_eq!(exit_code_for(&e), 0);
+    assert_eq!(e.exit_code(), 0);
     e.unwrap_stdout()
 }
 
 /// `app <args…>`'s usage error, which must exit 2.
 fn error_of(args: Vec<String>) -> String {
     let e = app().parse(args).err().expect("a usage error");
-    assert_eq!(exit_code_for(&e), 2);
-    e.unwrap_stderr()
+    assert_eq!(e.exit_code(), 2);
+    match e {
+        Stop::Usage(e) => e.message(),
+        Stop::Output(o) => panic!("not a usage error: {o:?}"),
+    }
 }
 
 /// The composite `app <args…>` parsed `export` into.
@@ -168,7 +171,10 @@ fn parsed_export(args: Vec<String>) -> ExportArgs {
 }
 
 #[test]
-fn the_help_is_the_fields_rows_under_the_structs_heading() {
+fn a_lone_composite_drops_its_heading_and_its_rows_join_the_help_flag() {
+    // `export`'s only parameter is `ExportArgs`, documented "Export options":
+    // bpaf renders `-h, --help` apart from any heading, so hicli drops the
+    // heading where it would orphan it (ADR-022).
     assert_eq!(
         help_of(cli! { export --help }),
         "Export tracks\n\
@@ -176,17 +182,89 @@ fn the_help_is_the_fields_rows_under_the_structs_heading() {
          Usage: export [--artist=NAME] [--lossless-format=FORMAT] [--output=DIR] [--unplayed]\n\
          \x20             [--playlist=NAME]... [QUERY]\n\
          \n\
-         Export options\n\
+         Available positional items:\n\
+         \x20   QUERY                Free-text query\n\
+         \n\
+         Available options:\n\
          \x20       --artist=NAME    Only tracks by this artist\n\
          \x20       --lossless-format=FORMAT  Convert lossless sources to this [original, aiff]\n\
          \x20       --output=DIR     Where the export goes. Default: ./export/\n\
          \x20       --unplayed       Only tracks that were never played\n\
          \x20       --playlist=NAME  A playlist to export\n\
-         \x20   QUERY                Free-text query\n\
-         \n\
-         Available options:\n\
          \x20   -h, --help           Prints help information\n"
     );
+}
+
+/// How deep to look
+#[derive(Debug, Clone, PartialEq, Arg)]
+#[arg(long = "depth", metavar = "N")]
+pub struct Depth(pub Option<u32>);
+
+/// Only say what would change
+#[derive(Debug, Clone, PartialEq, Arg)]
+#[arg(long = "dry-run")]
+pub struct DryRun(pub bool);
+
+/// The setting's name
+#[derive(Debug, Clone, PartialEq, Arg)]
+#[arg(positional = "NAME")]
+pub struct SettingName(pub String);
+
+/// Tuning
+#[derive(Debug, Clone, PartialEq, Arg)]
+pub struct Settings {
+    pub depth: Depth,
+    pub dry_run: DryRun,
+}
+
+/// Tune the search
+#[command]
+pub fn tune(s: Settings, ctx: &Ctx) {
+    let _ = (s, ctx);
+}
+
+/// Tune one setting
+#[command]
+pub fn tune_named(s: Settings, name: SettingName, ctx: &Ctx) {
+    let _ = (s, name, ctx);
+}
+
+fn tuning() -> App<(), Ctx> {
+    app! { globals: hicli::bpaf::pure(()), commands: [tune, tune_named] }
+}
+
+#[test]
+fn a_lone_composite_shares_available_options_with_help() {
+    let help = tuning()
+        .parse(cli! { tune --help })
+        .err()
+        .expect("help")
+        .unwrap_stdout();
+    assert_eq!(
+        help,
+        "Tune the search\n\
+         \n\
+         Usage: tune [--depth=N] [--dry-run]\n\
+         \n\
+         Available options:\n\
+         \x20       --depth=N  How deep to look\n\
+         \x20       --dry-run  Only say what would change\n\
+         \x20   -h, --help     Prints help information\n"
+    );
+    let (_, inv) = tuning()
+        .parse(cli! { tune --depth 3 --dry-run })
+        .expect("parses alone as it parses anywhere");
+    assert_eq!(inv.path(), ["tune"]);
+}
+
+#[test]
+fn a_composite_beside_another_parameter_keeps_its_heading() {
+    let help = tuning()
+        .parse(cli! { tune-named --help })
+        .err()
+        .expect("help")
+        .unwrap_stdout();
+    assert!(help.contains("\nTuning\n"), "{help}");
 }
 
 #[test]
@@ -406,7 +484,7 @@ fn an_option_field_is_its_types_parser_made_optional() {
         .err()
         .expect("a usage error");
     assert_eq!(
-        e.unwrap_stderr(),
+        e.into_bpaf().unwrap_stderr(),
         "couldn't parse `9`: `--bpm`: a tempo is from 20 to 300"
     );
     let help = optionals_app()
@@ -453,9 +531,9 @@ fn a_single_global_is_a_spelled_newtype_with_an_env_fallback() {
         .parse(cli! { --addr pi.local ping })
         .err()
         .expect("a usage error");
-    assert_eq!(exit_code_for(&e), 2);
+    assert_eq!(e.exit_code(), 2);
     assert_eq!(
-        e.unwrap_stderr(),
+        e.into_bpaf().unwrap_stderr(),
         "couldn't parse `pi.local`: `--addr`: invalid socket address syntax"
     );
     let help = with_one_global()

@@ -15,21 +15,30 @@ use bpaf::doc::{Doc, Style};
 /// `bpaf`'s own `monochrome` rendering, and therefore every test, wraps it.
 pub(crate) const WIDTH: usize = 100;
 
-/// `msg`, then `did you mean `<name>`?` on a line of its own — the
-/// suggestion gap-closer's hint appended to `bpaf`'s error as a [`Doc`], so it
-/// is printed through the same (possibly coloured) path, the name styled as a
-/// literal.
+/// A usage error as hicli prints it (ADR-021): `bpaf`'s `msg`, then one line
+/// per hint, then `did you mean `<name>`?` when there is a `suggestion`, then
+/// a blank line and the `usage` line — one [`Doc`], so it is printed through
+/// the same (possibly coloured) path, the suggested name styled as a literal.
 ///
-/// `msg` goes in through its own `doc.doc(..)`, so its last token never merges
-/// with the `"\n "` after it, and `"\n "` is `bpaf`'s hard line break: a lone
-/// `"\n"` would be reflowed into a space. Rendered monochrome, the result is
-/// byte for byte `"<msg>\ndid you mean `<name>`?"`.
-pub(crate) fn with_suggestion(msg: &Doc, name: &str) -> Doc {
+/// Every part goes in through its own `doc.doc(..)`, so its last token never
+/// merges with the `"\n "` after it, and `"\n "` is `bpaf`'s hard line break:
+/// a lone `"\n"` would be reflowed into a space. The blank line is two hard
+/// breaks, never `"\n\n"`, a paragraph break. Rendered monochrome, the result
+/// is byte for byte `"<msg>\n<hint>…\ndid you mean `<name>`?\n\n<usage>"`.
+pub(crate) fn explained(msg: &Doc, hints: &[&str], suggestion: Option<&str>, usage: &Doc) -> Doc {
     let mut doc = Doc::default();
     doc.doc(msg);
-    doc.text("\n did you mean `");
-    doc.literal(name);
-    doc.text("`?");
+    for hint in hints {
+        doc.text("\n ");
+        doc.doc(&Doc::from(*hint));
+    }
+    if let Some(name) = suggestion {
+        doc.text("\n did you mean `");
+        doc.literal(name);
+        doc.text("`?");
+    }
+    doc.text("\n \n ");
+    doc.doc(usage);
     doc
 }
 
@@ -275,24 +284,6 @@ pub(crate) fn styled(line: &str) -> Vec<(&str, Style)> {
         .into_iter()
         .map(|(start, end, style)| (&line[start..end], style))
         .collect()
-}
-
-/// Whether a usage `fragment` — what [`styled`] reads — names a positional
-/// item: a metavar that is not an option's value, i.e. one not right after an
-/// `=` (ADR-020). `[--port=PORT] SOURCE` does, `[--dry-run] [--depth=N]` does
-/// not.
-///
-/// Read from the rendered usage, not from `bpaf`'s `Meta`, which is
-/// documented as not part of its public API.
-pub(crate) fn has_positional(fragment: &str) -> bool {
-    let spans = styled(fragment);
-    spans.iter().enumerate().any(|(i, (_, style))| {
-        *style == Style::Metavar
-            && !matches!(
-                i.checked_sub(1).map(|p| &spans[p]),
-                Some((text, Style::Text)) if text.ends_with('=')
-            )
-    })
 }
 
 /// The header of a group whose default command takes no arguments (#19): the
@@ -541,27 +532,6 @@ mod tests {
     }
 
     #[test]
-    fn a_fragment_with_a_bare_metavar_has_a_positional() {
-        for fragment in ["SOURCE-NAME", "[--port=PORT] SOURCE", "[QUERY]"] {
-            assert!(has_positional(fragment), "{fragment}");
-        }
-    }
-
-    #[test]
-    fn a_fragment_of_options_only_has_no_positional() {
-        for fragment in [
-            "[--dry-run]",
-            "[--dry-run] [--depth=N]",
-            "--port=PORT",
-            "-p=PORT",
-            "(--a | --b=X)",
-            "[-v]...",
-        ] {
-            assert!(!has_positional(fragment), "{fragment}");
-        }
-    }
-
-    #[test]
     fn a_default_header_is_the_line_a_blank_line_and_the_details() {
         let h = default_header("list the archive", Some("about"));
         assert_eq!(h.monochrome(false), "list the archive\n\nabout");
@@ -585,12 +555,46 @@ mod tests {
     }
 
     #[test]
-    fn with_suggestion_puts_the_hint_on_its_own_line() {
-        let doc = with_suggestion(&Doc::from("no such command"), "status");
+    fn explained_is_the_message_a_blank_line_and_the_usage() {
+        let usage = Doc::from("Usage: x y");
+        let doc = explained(&Doc::from("boom"), &[], None, &usage);
+        assert_eq!(doc.monochrome(true), "boom\n\nUsage: x y");
+    }
+
+    #[test]
+    fn explained_puts_each_hint_on_its_own_line() {
+        let usage = Doc::from("Usage: x y");
+        let doc = explained(&Doc::from("boom"), &["h1", "h2"], None, &usage);
+        assert_eq!(doc.monochrome(true), "boom\nh1\nh2\n\nUsage: x y");
+    }
+
+    #[test]
+    fn explained_puts_the_suggestion_on_its_own_line() {
+        let usage = Doc::from("Usage: x y");
+        let doc = explained(&Doc::from("no such command"), &[], Some("status"), &usage);
         assert_eq!(
             doc.monochrome(true),
-            "no such command\ndid you mean `status`?"
+            "no such command\ndid you mean `status`?\n\nUsage: x y"
         );
+    }
+
+    #[test]
+    fn explained_orders_message_hints_suggestion_usage() {
+        let usage = Doc::from("Usage: x y");
+        let doc = explained(&Doc::from("boom"), &["h1", "h2"], Some("s"), &usage);
+        assert_eq!(
+            doc.monochrome(true),
+            "boom\nh1\nh2\ndid you mean `s`?\n\nUsage: x y"
+        );
+    }
+
+    #[test]
+    fn explained_keeps_a_wrapped_usage_lines_indent() {
+        let mut derived = Doc::default();
+        derived.text(&["[--option=VALUE]"; 6].join(" ")); // 101 bytes
+        let usage = usage_line(words(&["app"]), false)(derived);
+        let doc = explained(&Doc::from("boom"), &[], None, &usage).monochrome(true);
+        assert_eq!(doc, format!("boom\n\n{}", usage.monochrome(true)));
     }
 
     /// A command's `Failure` message is printed through `verbatim` (ADR-015):

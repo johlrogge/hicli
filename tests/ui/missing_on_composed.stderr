@@ -1,0 +1,5 @@
+error: `missing` is a spelling key: it goes with `positional`, `long` or `short`
+  --> tests/ui/missing_on_composed.rs:13:7
+   |
+13 | #[arg(missing = "give a hash")]
+   |       ^^^^^^^

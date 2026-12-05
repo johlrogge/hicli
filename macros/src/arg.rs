@@ -34,15 +34,35 @@ use syn::{
 
 use crate::shared::{
     doc_lines, first_paragraph, is_cfg, last_segment, not_already_optional, option_inner,
-    qualified, qualified_call, snake_case, DOUBLE_OPTION,
+    order_checks, qualified, qualified_call, snake_case, Declared, Place, DOUBLE_OPTION,
 };
 
 /// The message for an `#[arg(…)]` key it does not know (A1), listing every key.
-const UNKNOWN_ARG: &str = "#[arg(...)] takes `positional`, `long`, `short`, `metavar`, `env` \
-                           and `complete`: `positional` or `positional = \"KEY\"`, `long` or \
-                           `long = \"name\"`, `short = 'c'`, `metavar = \"M\"`, \
-                           `env = \"VAR\"`, and `complete = <fn>`, `complete = files` or \
-                           `complete = dirs`";
+const UNKNOWN_ARG: &str = "#[arg(...)] takes `positional`, `long`, `short`, `metavar`, `env`, \
+                           `missing` and `complete`: `positional` or `positional = \"KEY\"`, \
+                           `long` or `long = \"name\"`, `short = 'c'`, `metavar = \"M\"`, \
+                           `env = \"VAR\"`, `missing = \"hint\"`, and `complete = <fn>`, \
+                           `complete = files` or `complete = dirs`";
+
+/// `missing` on a switch (ADR-021 §4).
+const MISSING_SWITCH: &str = "`missing` is what to say when the argument is absent, and a switch \
+                              is never absent: it is `false`; remove `missing`";
+
+/// `missing` on a type that succeeds without its argument (ADR-021 §4).
+const MISSING_OPTIONAL: &str = "`missing` is what to say when the argument is absent, and this \
+                                type succeeds without it; remove `missing`, or make the type \
+                                required and write `Option<T>` where it may be left out";
+
+/// `missing` without `positional`/`long`/`short`, in bpaf or composed mode
+/// (ADR-021 §4).
+const MISSING_ALONE: &str =
+    "`missing` is a spelling key: it goes with `positional`, `long` or `short`";
+
+/// A `missing` that is not a string literal (ADR-021 §4, D5).
+const MISSING_NOT_TEXT: &str = "`missing` is the hint's text: a string literal";
+
+/// An empty `missing` (ADR-021 §4).
+const MISSING_EMPTY: &str = "`missing` is the hint's text: it cannot be empty";
 
 /// `env` with `positional` (ADR-019 §5).
 const ENV_ON_POSITIONAL: &str =
@@ -198,6 +218,8 @@ struct ArgArgs {
     metavar: Option<Key<LitStr>>,
     /// `env = "VAR"`.
     env: Option<Key<LitStr>>,
+    /// `missing = "hint"`.
+    missing: Option<Key<LitStr>>,
     /// `complete = …`.
     complete: Option<Key<Completion>>,
 }
@@ -281,6 +303,9 @@ impl Parse for ArgArgs {
                     return Err(Error::new_spanned(&e, BAD_ENV));
                 }
                 set(&mut args.env, key, e)?;
+            } else if key == "missing" {
+                let m = missing_hint(input, &key)?;
+                set(&mut args.missing, key, m)?;
             } else if key == "complete" {
                 let path: Path = required(input)?;
                 set(&mut args.complete, key, shorthand(path))?;
@@ -296,6 +321,30 @@ impl Parse for ArgArgs {
         }
         Ok(args)
     }
+}
+
+/// `missing`'s `= "hint"`: a non-empty string literal (D5), or the rejection
+/// pointing at what was written instead — the key itself when there is no
+/// `=`.
+fn missing_hint(input: ParseStream, key: &Ident) -> Result<LitStr> {
+    if !input.peek(Token![=]) {
+        return Err(Error::new_spanned(key, MISSING_NOT_TEXT));
+    }
+    let _: Token![=] = input.parse()?;
+    let value: syn::Expr = input
+        .parse()
+        .map_err(|e| Error::new(e.span(), MISSING_NOT_TEXT))?;
+    let syn::Expr::Lit(syn::ExprLit {
+        lit: syn::Lit::Str(hint),
+        ..
+    }) = value
+    else {
+        return Err(Error::new_spanned(value, MISSING_NOT_TEXT));
+    };
+    if hint.value().trim().is_empty() {
+        return Err(Error::new_spanned(hint, MISSING_EMPTY));
+    }
+    Ok(hint)
 }
 
 /// Read `files` / `dirs` as the shorthands they are, before reading them as
@@ -375,6 +424,9 @@ pub(crate) fn expand(input: DeriveInput) -> Result<TokenStream> {
     if let Some(e) = &args.env {
         return Err(Error::new_spanned(&e.at, ENV_ALONE));
     }
+    if let Some(m) = &args.missing {
+        return Err(Error::new_spanned(&m.at, MISSING_ALONE));
+    }
     let completion = args.completion();
     if !matches!(completion, Completion::None) && !is_single_field(&input.data) {
         let at = at.expect("a completion was asked for by an attribute");
@@ -445,6 +497,9 @@ fn composed(
     if let Some(e) = &args.env {
         return Err(Error::new_spanned(&e.at, ENV_ALONE));
     }
+    if let Some(m) = &args.missing {
+        return Err(Error::new_spanned(&m.at, MISSING_ALONE));
+    }
     for f in &fields.named {
         if let Some(c) = f.attrs.iter().find(|a| is_cfg(a)) {
             return Err(Error::new_spanned(c, COMPOSED_CFG));
@@ -459,18 +514,40 @@ fn composed(
         .iter()
         .map(|f| f.ident.as_ref().expect("a named field has an ident"))
         .collect();
-    let lets = fields.named.iter().zip(&idents).map(|(f, ident)| {
-        let parser = field_parser(f);
-        quote!(let #ident = #parser;)
-    });
-    // One assertion per `Option<T>` field, beside the constructor. A generic
-    // composite would need a skip here — a const item cannot name the outer
-    // type's parameters — but `#[derive(Arg)]` refuses generics (A4).
+    let lets: Vec<TokenStream> = fields
+        .named
+        .iter()
+        .zip(&idents)
+        .map(|(f, ident)| {
+            let parser = field_parser(f);
+            quote!(let #ident = #parser;)
+        })
+        .collect();
+    // One assertion per `Option<T>` field, beside the constructor, then one
+    // per pair of fields for their order (ADR-022). A generic composite would
+    // need a skip here — a const item cannot name the outer type's parameters
+    // — but `#[derive(Arg)]` refuses generics (A4).
+    let declared: Vec<Declared<'_>> = fields
+        .named
+        .iter()
+        .zip(&idents)
+        .map(|(f, name)| Declared { name, ty: &f.ty })
+        .collect();
     let checks = fields
         .named
         .iter()
         .filter_map(|f| option_inner(&f.ty))
-        .map(not_already_optional);
+        .map(not_already_optional)
+        .chain(order_checks(&declared, Place::Field));
+    // A composite claims a positional, or an option, when any field does.
+    let inner_tys = || {
+        fields
+            .named
+            .iter()
+            .map(|f| option_inner(&f.ty).unwrap_or(&f.ty))
+    };
+    let positional = inner_tys().map(|t| qualified(t, quote!(::hicli::Arg), quote!(__POSITIONAL)));
+    let named = inner_tys().map(|t| qualified(t, quote!(::hicli::Arg), quote!(__NAMED)));
     // A composite succeeds without any argument exactly when every field does:
     // an `Option<T>` field always does, a plain field when its type does.
     let optional = fields
@@ -481,6 +558,19 @@ fn composed(
     let heading = first_paragraph(&doc_lines(&input.attrs)).map(|(h, _)| quote!(.group_help(#h)));
 
     let ty = &input.ident;
+    // A command's only parameter drops the heading, so its rows share
+    // "Available options:" with `-h, --help` (ADR-022). Without a heading
+    // the default — `parser()` — is already that.
+    let alone = heading.as_ref().map(|_| {
+        quote! {
+            fn __parser_alone() -> impl ::hicli::bpaf::Parser<Self> {
+                #[allow(unused_imports)]
+                use ::hicli::bpaf::Parser as _;
+                #(#lets)*
+                ::hicli::bpaf::construct!(#ty { #(#idents),* })
+            }
+        }
+    });
     let ctor = snake_case(ty);
     let vis = &input.vis;
     let ctor_doc = format!("The parser `#[derive(Arg)]` wrote for [`{ty}`].");
@@ -497,9 +587,12 @@ fn composed(
         #[automatically_derived]
         impl ::hicli::Arg for #ty {
             const OPTIONAL: bool = true #(&& #optional)*;
+            const __POSITIONAL: bool = false #(|| #positional)*;
+            const __NAMED: bool = false #(|| #named)*;
             fn parser() -> impl ::hicli::bpaf::Parser<Self> {
                 #ctor()
             }
+            #alone
         }
     })
 }
@@ -704,6 +797,9 @@ fn spelled(input: &DeriveInput, args: ArgArgs, at: &Attribute) -> Result<TokenSt
         if let Some(e) = &args.env {
             return Err(Error::new_spanned(&e.at, ENV_ON_SWITCH));
         }
+        if let Some(m) = &args.missing {
+            return Err(Error::new_spanned(&m.at, MISSING_SWITCH));
+        }
     } else if args.positional.is_none() && args.metavar.is_none() {
         let k = args.long.as_ref().map_or_else(
             || &args.short.as_ref().expect("long or short").at,
@@ -711,8 +807,23 @@ fn spelled(input: &DeriveInput, args: ArgArgs, at: &Attribute) -> Result<TokenSt
         );
         return Err(Error::new_spanned(k, NEEDS_METAVAR));
     }
+    if let Some(m) = &args.missing {
+        if arity != Arity::One {
+            return Err(Error::new_spanned(&m.at, MISSING_OPTIONAL));
+        }
+    }
 
     let chain = chain(input, &args, &shape, arity, inner, switch);
+    // `missing` wraps the whole chain, so a `# Arguments` override keeps the
+    // hint; the `Arg` impl's consts are untouched (ADR-021 §4).
+    let chain = match &args.missing {
+        Some(m) => {
+            let item = LitStr::new(&expected_item(&args, ty), Span::call_site());
+            let hint = &m.value;
+            quote!(::hicli::__private::missing({ #chain }, #item, #hint))
+        }
+        None => chain,
+    };
     let ctor = snake_case(ty);
     let vis = &input.vis;
     let ctor_doc = format!("The parser `#[derive(Arg)]` wrote for [`{ty}`].");
@@ -723,6 +834,8 @@ fn spelled(input: &DeriveInput, args: ArgArgs, at: &Attribute) -> Result<TokenSt
             const OPTIONAL: bool = true;
         )
     });
+    // What `#[command]`'s order check reads (ADR-022).
+    let order = order_const(args.positional.is_some());
 
     Ok(quote! {
         #[doc = #ctor_doc]
@@ -733,6 +846,7 @@ fn spelled(input: &DeriveInput, args: ArgArgs, at: &Attribute) -> Result<TokenSt
         #[automatically_derived]
         impl ::hicli::Arg for #ty {
             #optional
+            #order
             fn parser() -> impl ::hicli::bpaf::Parser<Self> {
                 #ctor()
             }
@@ -744,6 +858,20 @@ fn spelled(input: &DeriveInput, args: ArgArgs, at: &Attribute) -> Result<TokenSt
             }
         }
     })
+}
+
+/// The hidden const a spelled type claims its kind with: `__POSITIONAL` for a
+/// positional, `__NAMED` for an option or a switch (ADR-022).
+fn order_const(positional: bool) -> TokenStream {
+    if positional {
+        quote!(
+            const __POSITIONAL: bool = true;
+        )
+    } else {
+        quote!(
+            const __NAMED: bool = true;
+        )
+    }
 }
 
 /// The body of `parser_with_help`: the bpaf chain for this spelling.
@@ -1061,6 +1189,51 @@ fn spelling(args: &ArgArgs, ty: &Ident) -> String {
     format!("-{}", s.value.value())
 }
 
+/// How bpaf writes a metavar in an item: unchanged when every character is
+/// uppercase, an ASCII digit, `-` or `_`; otherwise in angle brackets
+/// (bpaf's `Doc::metavar`).
+fn bpaf_metavar(m: &str) -> String {
+    if m.chars()
+        .all(|c| c.is_uppercase() || c.is_ascii_digit() || c == '-' || c == '_')
+    {
+        m.to_string()
+    } else {
+        format!("<{m}>")
+    }
+}
+
+/// The item bpaf's "expected …" sentence names for this argument, by its
+/// `write_item` rules: a positional's metavar; `--long=META`, with or
+/// without a short name (the long one wins); `-s=META` for a short alone.
+/// What `missing`'s hint is matched against (ADR-021 §4). A switch has none:
+/// `missing` is refused on it.
+fn expected_item(args: &ArgArgs, ty: &Ident) -> String {
+    if let Some(p) = &args.positional {
+        let meta = p
+            .value
+            .as_ref()
+            .map_or_else(|| screaming_kebab(ty), LitStr::value);
+        return bpaf_metavar(&meta);
+    }
+    let meta = bpaf_metavar(
+        &args
+            .metavar
+            .as_ref()
+            .expect("checked: an option has a metavar")
+            .value
+            .value(),
+    );
+    if let Some(l) = &args.long {
+        let long = l.value.as_ref().map_or_else(|| kebab(ty), LitStr::value);
+        return format!("--{long}={meta}");
+    }
+    let s = args
+        .short
+        .as_ref()
+        .expect("spelled: positional, long or short");
+    format!("-{}={meta}", s.value.value())
+}
+
 /// Is `ty` a path value bpaf reads without UTF-8: `PathBuf` or `OsString`?
 fn is_os(ty: &Type) -> bool {
     is_named(ty, "PathBuf") || is_named(ty, "OsString")
@@ -1256,31 +1429,82 @@ mod tests {
 
     // --- composed mode -----------------------------------------------------------
 
+    /// One field of a composed struct, as the expected expansion needs it:
+    /// its name, the type its consts are read from (`Option` looked
+    /// through), its type as written, and whether it is an `Option`.
+    struct F(&'static str, TokenStream, &'static str, bool);
+
     /// The two items a composed struct expands into, with `body` as the
-    /// constructor's composition.
-    /// `plain` are the types of the fields that are not `Option`: the
-    /// composite's `OPTIONAL` is the AND of theirs.
+    /// constructor's composition. The composite's `OPTIONAL` is the AND of
+    /// its plain fields'; `__POSITIONAL` and `__NAMED` the OR of every
+    /// field's; one order assertion follows per pair of fields.
     fn composed_items(
         vis: TokenStream,
         ty: &str,
         ctor: &str,
-        plain: &[TokenStream],
+        fields: &[F],
         body: TokenStream,
     ) -> String {
-        composed_with_checks(vis, ty, ctor, plain, body, TokenStream::new())
+        composed_with_checks(vis, ty, ctor, fields, body, TokenStream::new())
     }
 
     /// The same, with `checks` — the `Option` fields' assertions — between
-    /// the constructor and the impl.
+    /// the constructor and the impl, before the order assertions.
     fn composed_with_checks(
         vis: TokenStream,
         ty: &str,
         ctor: &str,
-        plain: &[TokenStream],
+        fields: &[F],
         body: TokenStream,
         checks: TokenStream,
     ) -> String {
-        let plain = plain.iter().map(|t| quote!(<#t as ::hicli::Arg>::OPTIONAL));
+        composed_full(vis, ty, ctor, fields, body, checks, TokenStream::new())
+    }
+
+    /// The order assertion between two fields.
+    fn field_order(earlier: &F, later: &F) -> TokenStream {
+        let (pi, ti, wi) = (earlier.0, &earlier.1, earlier.2);
+        let (pj, tj, wj) = (later.0, &later.1, later.2);
+        let message = format!(
+            "field `{pj}: {wj}` is an option, but it comes after field `{pi}: {wi}`, which takes \
+             a positional: bpaf reads options before positionals, so move field `{pj}` before \
+             field `{pi}`"
+        );
+        quote!(
+            const _: () = ::core::assert!(
+                !(<#ti as ::hicli::Arg>::__POSITIONAL && <#tj as ::hicli::Arg>::__NAMED),
+                #message
+            );
+        )
+    }
+
+    /// Everything, with `alone` — the `__parser_alone` override — last in
+    /// the impl.
+    fn composed_full(
+        vis: TokenStream,
+        ty: &str,
+        ctor: &str,
+        fields: &[F],
+        body: TokenStream,
+        checks: TokenStream,
+        alone: TokenStream,
+    ) -> String {
+        let plain = fields
+            .iter()
+            .filter(|f| !f.3)
+            .map(|F(_, t, _, _)| quote!(<#t as ::hicli::Arg>::OPTIONAL));
+        let positional = fields
+            .iter()
+            .map(|F(_, t, _, _)| quote!(<#t as ::hicli::Arg>::__POSITIONAL));
+        let named = fields
+            .iter()
+            .map(|F(_, t, _, _)| quote!(<#t as ::hicli::Arg>::__NAMED));
+        let mut orders = Vec::new();
+        for (j, later) in fields.iter().enumerate() {
+            for earlier in &fields[..j] {
+                orders.push(field_order(earlier, later));
+            }
+        }
         let ty: Ident = syn::parse_str(ty).expect("an ident");
         let ctor: Ident = syn::parse_str(ctor).expect("an ident");
         let doc = format!("The parser `#[derive(Arg)]` wrote for [`{ty}`].");
@@ -1293,12 +1517,16 @@ mod tests {
                 #body
             }
             #checks
+            #(#orders)*
             #[automatically_derived]
             impl ::hicli::Arg for #ty {
                 const OPTIONAL: bool = true #(&& #plain)*;
+                const __POSITIONAL: bool = false #(|| #positional)*;
+                const __NAMED: bool = false #(|| #named)*;
                 fn parser() -> impl ::hicli::bpaf::Parser<Self> {
                     #ctor()
                 }
+                #alone
             }
         }
         .to_string()
@@ -1327,7 +1555,10 @@ mod tests {
             quote!(pub),
             "Search",
             "search",
-            &[],
+            &[
+                F("limit", quote!(Limit), "Option<Limit>", true),
+                F("key", quote!(a::Key), "std::option::Option<a::Key>", true),
+            ],
             quote! {
                 let limit = <Limit as ::hicli::Arg>::parser().optional();
                 let key = <a::Key as ::hicli::Arg>::parser().optional();
@@ -1346,7 +1577,7 @@ mod tests {
             quote!(pub),
             "Search",
             "search",
-            &[],
+            &[F("limit", quote!(Limit), "Option<Limit>", true)],
             quote! {
                 let limit = <Limit as ::hicli::ArgHelp>::parser_with_help("At most this many").optional();
                 ::hicli::bpaf::construct!(Search { limit })
@@ -1365,7 +1596,10 @@ mod tests {
             quote!(pub),
             "S",
             "s",
-            &[quote!(Query)],
+            &[
+                F("a", quote!(Limit), "Option<Limit>", true),
+                F("b", quote!(Query), "Query", false),
+            ],
             quote! {
                 let a = <Limit as ::hicli::Arg>::parser().optional();
                 let b = <Query as ::hicli::Arg>::parser();
@@ -1408,7 +1642,10 @@ mod tests {
             quote!(pub),
             "ShareOpts",
             "share_opts",
-            &[quote!(Apply), quote!(Yes)],
+            &[
+                F("a", quote!(Apply), "Apply", false),
+                F("b", quote!(Yes), "Yes", false),
+            ],
             quote! {
                 let a = <Apply as ::hicli::Arg>::parser();
                 let b = <Yes as ::hicli::Arg>::parser();
@@ -1425,7 +1662,11 @@ mod tests {
             quote!(),
             "Listing",
             "listing",
-            &[quote!(SortOpt), quote!(crate::Kind), quote!(Query)],
+            &[
+                F("sort", quote!(SortOpt), "SortOpt", false),
+                F("type", quote!(crate::Kind), "crate::Kind", false),
+                F("query", quote!(Query), "Query", false),
+            ],
             quote! {
                 let sort = <SortOpt as ::hicli::Arg>::parser();
                 let r#type = <crate::Kind as ::hicli::Arg>::parser();
@@ -1449,7 +1690,10 @@ mod tests {
             quote!(pub),
             "Listing",
             "listing",
-            &[quote!(SortOpt), quote!(Query)],
+            &[
+                F("by", quote!(SortOpt), "SortOpt", false),
+                F("query", quote!(Query), "Query", false),
+            ],
             quote! {
                 let by = <SortOpt as ::hicli::ArgHelp>::parser_with_help("Order for this listing");
                 let query = <Query as ::hicli::Arg>::parser();
@@ -1465,17 +1709,55 @@ mod tests {
             "/// Global options\n/// for playr\n///\n/// Rustdoc only.\n\
              pub struct Globals { node: NodeOpt }",
         );
-        let want = composed_items(
+        let want = composed_full(
             quote!(pub),
             "Globals",
             "globals",
-            &[quote!(NodeOpt)],
+            &[F("node", quote!(NodeOpt), "NodeOpt", false)],
             quote! {
                 let node = <NodeOpt as ::hicli::Arg>::parser();
                 ::hicli::bpaf::construct!(Globals { node }).group_help("Global options for playr")
             },
+            TokenStream::new(),
+            // Alone in a command, the same composition without the heading.
+            quote! {
+                fn __parser_alone() -> impl ::hicli::bpaf::Parser<Self> {
+                    #[allow(unused_imports)]
+                    use ::hicli::bpaf::Parser as _;
+                    let node = <NodeOpt as ::hicli::Arg>::parser();
+                    ::hicli::bpaf::construct!(Globals { node })
+                }
+            },
         );
         assert_eq!(got, want);
+    }
+
+    #[test]
+    fn a_composite_without_a_heading_keeps_the_default_parser_alone() {
+        let got = expansion("pub struct S { a: A }");
+        assert!(!got.contains("__parser_alone"), "{got}");
+    }
+
+    #[test]
+    fn spelled_impls_claim_their_kind() {
+        let pos = expansion("/// x\n#[arg(positional)]\npub struct Id(String);");
+        assert!(pos.contains("const __POSITIONAL : bool = true ;"), "{pos}");
+        assert!(!pos.contains("__NAMED"), "{pos}");
+        for src in [
+            "/// x\n#[arg(long, metavar = \"M\")]\npub struct Id(String);",
+            "/// x\n#[arg(short = 'v')]\npub struct V(bool);",
+            "/// x\n#[arg(long = \"by\", metavar = \"K\", env = \"K\")]\npub enum K { A, B }",
+        ] {
+            let named = expansion(src);
+            assert!(named.contains("const __NAMED : bool = true ;"), "{named}");
+            assert!(!named.contains("__POSITIONAL"), "{named}");
+        }
+        // bpaf mode claims nothing: the defaults stay.
+        let bpaf = expansion("pub struct Id(String);");
+        assert!(
+            !bpaf.contains("__POSITIONAL") && !bpaf.contains("__NAMED"),
+            "{bpaf}"
+        );
     }
 
     #[test]
@@ -1581,6 +1863,20 @@ mod tests {
                 const OPTIONAL: bool = true;
             )
         });
+        // Read off the chain these goldens already spell out in full;
+        // `spelled_impls_claim_their_kind` pins the rule on its own.
+        let order = if chain
+            .to_string()
+            .contains(":: hicli :: bpaf :: positional ::")
+        {
+            quote!(
+                const __POSITIONAL: bool = true;
+            )
+        } else {
+            quote!(
+                const __NAMED: bool = true;
+            )
+        };
         let ty: Ident = syn::parse_str(ty).expect("an ident");
         let ctor: Ident = syn::parse_str(ctor).expect("an ident");
         let doc = format!("The parser `#[derive(Arg)]` wrote for [`{ty}`].");
@@ -1593,6 +1889,7 @@ mod tests {
             #[automatically_derived]
             impl ::hicli::Arg for #ty {
                 #optional
+                #order
                 fn parser() -> impl ::hicli::bpaf::Parser<Self> {
                     #ctor()
                 }
@@ -2276,6 +2573,172 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    // --- `missing` (ADR-021 §4) --------------------------------------------------
+
+    #[test]
+    fn missing_wraps_the_chain_and_leaves_the_impls_alone() {
+        let got = expansion(
+            "/// A content hash\n#[arg(positional = \"HASH\", missing = \"pipe them\")]\n\
+             pub struct Hash(String);",
+        );
+        let plain = expansion(
+            "/// A content hash\n#[arg(positional = \"HASH\")]\npub struct Hash(String);",
+        );
+        let p = probe(quote!(String), true);
+        let chain = quote! {
+            #[allow(unused_imports)]
+            use ::hicli::bpaf::Parser as _;
+            #p
+            ::hicli::bpaf::positional::<::std::string::String>("HASH").help(__help)
+                .complete(move |w: &::std::string::String| __complete(w.as_str()))
+                .parse(|w: ::std::string::String|
+                    (&::hicli::__private::FromStrOf::<Hash, String>(Hash))
+                        .parse_word(w.as_str())
+                        .map_err(|e| ::hicli::__private::named("HASH", e)))
+        };
+        let want = quote! {
+            #[doc = "The parser `#[derive(Arg)]` wrote for [`Hash`]."]
+            #[doc(hidden)]
+            pub fn hash() -> impl ::hicli::bpaf::Parser<Hash> {
+                <Hash as ::hicli::ArgHelp>::parser_with_help("A content hash")
+            }
+            #[automatically_derived]
+            impl ::hicli::Arg for Hash {
+                const __POSITIONAL: bool = true;
+                fn parser() -> impl ::hicli::bpaf::Parser<Self> {
+                    hash()
+                }
+            }
+            #[automatically_derived]
+            impl ::hicli::ArgHelp for Hash {
+                fn parser_with_help(help: &'static str) -> impl ::hicli::bpaf::Parser<Self> {
+                    ::hicli::__private::missing({ #chain }, "HASH", "pipe them")
+                }
+            }
+        }
+        .to_string();
+        assert_eq!(got, want);
+        // Everything but `parser_with_help`'s body is the expansion without
+        // the key: no `OPTIONAL`, the same order const, no `__parser_alone`.
+        let impl_arg = |s: &str| {
+            let start = s.find("impl :: hicli :: Arg for").expect("an Arg impl");
+            let end = s
+                .find("impl :: hicli :: ArgHelp for")
+                .expect("an ArgHelp impl");
+            s[start..end].to_string()
+        };
+        assert_eq!(impl_arg(&got), impl_arg(&plain));
+        assert!(!got.contains("__parser_alone"), "{got}");
+        assert!(!got.contains("__NAMED"), "{got}");
+    }
+
+    #[test]
+    fn missing_names_bpafs_expected_item() {
+        let item = |src: &str| {
+            let input: DeriveInput = syn::parse_str(src).expect("the type parses");
+            let (args, _) = read_attrs(&input.attrs).expect("reads");
+            expected_item(&args, &input.ident)
+        };
+        assert_eq!(
+            item("#[arg(positional = \"HASH|-\")] struct H(u8);"),
+            "<HASH|->"
+        );
+        assert_eq!(item("#[arg(positional = \"HASH\")] struct H(u8);"), "HASH");
+        assert_eq!(item("#[arg(positional)] struct SortBy(u8);"), "SORT-BY");
+        assert_eq!(
+            item("#[arg(positional = \"file\")] struct F(u8);"),
+            "<file>"
+        );
+        assert_eq!(
+            item("#[arg(long = \"recent\", metavar = \"N\")] struct R(u8);"),
+            "--recent=N"
+        );
+        assert_eq!(
+            item("#[arg(long, short = 'r', metavar = \"N_2\")] struct Recent(u8);"),
+            "--recent=N_2"
+        );
+        assert_eq!(
+            item("#[arg(short = 'n', metavar = \"count\")] struct N(u8);"),
+            "-n=<count>"
+        );
+        assert_eq!(bpaf_metavar("SOURCE-NAME"), "SOURCE-NAME");
+        assert_eq!(bpaf_metavar("Ünï"), "<Ünï>");
+        assert_eq!(bpaf_metavar("ÜN"), "ÜN");
+    }
+
+    #[test]
+    fn missing_on_an_option_and_a_choice_wraps_with_its_item() {
+        let opt = expansion(
+            "/// n\n#[arg(long = \"recent\", metavar = \"N\", missing = \"give N\")]\npub struct R(u32);",
+        );
+        assert!(opt.contains(":: hicli :: __private :: missing ({"), "{opt}");
+        assert!(
+            opt.ends_with("} , \"--recent=N\" , \"give N\") } }"),
+            "{opt}"
+        );
+        let choice = expansion(
+            "/// k\n#[arg(positional = \"KEY\", missing = \"pick one\")]\npub enum K { A, B }",
+        );
+        assert!(
+            choice.ends_with("} , \"KEY\" , \"pick one\") } }"),
+            "{choice}"
+        );
+    }
+
+    #[test]
+    fn each_missing_rejection_is_raised() {
+        assert_eq!(
+            rejection("/// x\n#[arg(long, missing = \"m\")]\npub struct On(bool);"),
+            MISSING_SWITCH
+        );
+        for ty in ["Option<String>", "Vec<String>"] {
+            assert_eq!(
+                rejection(&format!(
+                    "/// x\n#[arg(positional, missing = \"m\")]\npub struct H({ty});"
+                )),
+                MISSING_OPTIONAL,
+                "{ty}"
+            );
+        }
+        assert_eq!(
+            rejection("#[arg(missing = \"m\")]\npub struct S { a: A }"),
+            MISSING_ALONE
+        );
+        assert_eq!(
+            rejection("#[arg(missing = \"m\")]\npub struct Id(String);"),
+            MISSING_ALONE
+        );
+        for bad in [
+            "missing",
+            "missing = 3",
+            "missing = HINT",
+            "missing = concat!(\"a\")",
+        ] {
+            assert_eq!(
+                rejection(&format!(
+                    "/// x\n#[arg(positional, {bad})]\npub struct Id(String);"
+                )),
+                MISSING_NOT_TEXT,
+                "{bad}"
+            );
+        }
+        for bad in ["\"\"", "\"  \""] {
+            assert_eq!(
+                rejection(&format!(
+                    "/// x\n#[arg(positional, missing = {bad})]\npub struct Id(String);"
+                )),
+                MISSING_EMPTY,
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            rejection(
+                "/// x\n#[arg(positional, missing = \"a\", missing = \"b\")]\npub struct Id(String);"
+            ),
+            "`missing` is given twice"
+        );
     }
 
     #[test]

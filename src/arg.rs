@@ -252,7 +252,8 @@
 //! [`complete_with`] / [`complete_files`] / [`complete_dirs`] wrap the parser
 //! they are given and produce the same thing with a completer attached. The
 //! ordering rule — every argument type containing a positional comes *after* the
-//! ones that do not — is exactly what it was before.
+//! ones that do not — is exactly what it was before. For derived types it is
+//! checked at compile time (ADR-022).
 
 use bpaf::{Parser, ShellComp};
 
@@ -328,8 +329,29 @@ pub trait Arg: Sized + 'static {
     /// ```
     const OPTIONAL: bool = false;
 
+    /// `true` when this type's parser has a positional item. `#[derive(Arg)]`
+    /// sets it (ADR-022); `false` claims nothing, so a hand-written or
+    /// bpaf-mode impl is never flagged by the compile-time order check.
+    #[doc(hidden)]
+    const __POSITIONAL: bool = false;
+
+    /// `true` when this type's parser has an option or a switch item.
+    /// `#[derive(Arg)]` sets it (ADR-022); `false` claims nothing.
+    #[doc(hidden)]
+    const __NAMED: bool = false;
+
     /// The `bpaf` parser for this argument type.
     fn parser() -> impl Parser<Self>;
+
+    /// This type's parser when it is a command's only parsed parameter.
+    ///
+    /// The same as [`Arg::parser`], except for a composed struct, whose
+    /// heading is dropped so that its rows share "Available options:" with
+    /// `-h, --help` (ADR-022).
+    #[doc(hidden)]
+    fn __parser_alone() -> impl Parser<Self> {
+        Self::parser()
+    }
 }
 
 /// An argument type whose row help can be replaced where it is used.
@@ -479,6 +501,21 @@ mod tests {
             .run_inner(&["Summer Party"][..])
             .expect("parses");
         assert_eq!(t.0, "Summer Party");
+    }
+
+    #[test]
+    fn a_hand_written_arg_claims_nothing_about_its_order() {
+        // `false` is "no claim": the compile-time order check never flags a
+        // hand-written impl; the debug-build fold check covers it.
+        const {
+            assert!(!<Title as Arg>::__POSITIONAL);
+            assert!(!<Title as Arg>::__NAMED);
+        }
+        let t = <Title as Arg>::__parser_alone()
+            .to_options()
+            .run_inner(&["x"][..])
+            .expect("parses alone as it parses");
+        assert_eq!(t.0, "x");
     }
 
     #[test]

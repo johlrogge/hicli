@@ -1,0 +1,5 @@
+error: `missing` is the hint's text: it cannot be empty
+ --> tests/ui/missing_empty.rs:7:38
+  |
+7 | #[arg(positional = "HASH", missing = "")]
+  |                                      ^^

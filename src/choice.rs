@@ -597,7 +597,9 @@ mod tests {
             .unwrap_stderr();
         assert_eq!(
             e,
-            "couldn't parse `bmp`: expected `bpm`, `title` or `by-artist`; did you mean `bpm`?"
+            "couldn't parse `bmp`: expected `bpm`, `title` or `by-artist`; did you mean `bpm`?\n\
+             \n\
+             Usage: sort KEY"
         );
     }
 }
