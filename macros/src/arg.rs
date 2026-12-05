@@ -34,7 +34,7 @@ use syn::{
 
 use crate::shared::{
     doc_lines, first_paragraph, is_cfg, last_segment, not_already_optional, option_inner,
-    qualified, qualified_call, snake_case, DOUBLE_OPTION,
+    order_checks, qualified, qualified_call, snake_case, Declared, Place, DOUBLE_OPTION,
 };
 
 /// The message for an `#[arg(…)]` key it does not know (A1), listing every key.
@@ -459,18 +459,40 @@ fn composed(
         .iter()
         .map(|f| f.ident.as_ref().expect("a named field has an ident"))
         .collect();
-    let lets = fields.named.iter().zip(&idents).map(|(f, ident)| {
-        let parser = field_parser(f);
-        quote!(let #ident = #parser;)
-    });
-    // One assertion per `Option<T>` field, beside the constructor. A generic
-    // composite would need a skip here — a const item cannot name the outer
-    // type's parameters — but `#[derive(Arg)]` refuses generics (A4).
+    let lets: Vec<TokenStream> = fields
+        .named
+        .iter()
+        .zip(&idents)
+        .map(|(f, ident)| {
+            let parser = field_parser(f);
+            quote!(let #ident = #parser;)
+        })
+        .collect();
+    // One assertion per `Option<T>` field, beside the constructor, then one
+    // per pair of fields for their order (ADR-022). A generic composite would
+    // need a skip here — a const item cannot name the outer type's parameters
+    // — but `#[derive(Arg)]` refuses generics (A4).
+    let declared: Vec<Declared<'_>> = fields
+        .named
+        .iter()
+        .zip(&idents)
+        .map(|(f, name)| Declared { name, ty: &f.ty })
+        .collect();
     let checks = fields
         .named
         .iter()
         .filter_map(|f| option_inner(&f.ty))
-        .map(not_already_optional);
+        .map(not_already_optional)
+        .chain(order_checks(&declared, Place::Field));
+    // A composite claims a positional, or an option, when any field does.
+    let inner_tys = || {
+        fields
+            .named
+            .iter()
+            .map(|f| option_inner(&f.ty).unwrap_or(&f.ty))
+    };
+    let positional = inner_tys().map(|t| qualified(t, quote!(::hicli::Arg), quote!(__POSITIONAL)));
+    let named = inner_tys().map(|t| qualified(t, quote!(::hicli::Arg), quote!(__NAMED)));
     // A composite succeeds without any argument exactly when every field does:
     // an `Option<T>` field always does, a plain field when its type does.
     let optional = fields
@@ -481,6 +503,19 @@ fn composed(
     let heading = first_paragraph(&doc_lines(&input.attrs)).map(|(h, _)| quote!(.group_help(#h)));
 
     let ty = &input.ident;
+    // A command's only parameter drops the heading, so its rows share
+    // "Available options:" with `-h, --help` (ADR-022). Without a heading
+    // the default — `parser()` — is already that.
+    let alone = heading.as_ref().map(|_| {
+        quote! {
+            fn __parser_alone() -> impl ::hicli::bpaf::Parser<Self> {
+                #[allow(unused_imports)]
+                use ::hicli::bpaf::Parser as _;
+                #(#lets)*
+                ::hicli::bpaf::construct!(#ty { #(#idents),* })
+            }
+        }
+    });
     let ctor = snake_case(ty);
     let vis = &input.vis;
     let ctor_doc = format!("The parser `#[derive(Arg)]` wrote for [`{ty}`].");
@@ -497,9 +532,12 @@ fn composed(
         #[automatically_derived]
         impl ::hicli::Arg for #ty {
             const OPTIONAL: bool = true #(&& #optional)*;
+            const __POSITIONAL: bool = false #(|| #positional)*;
+            const __NAMED: bool = false #(|| #named)*;
             fn parser() -> impl ::hicli::bpaf::Parser<Self> {
                 #ctor()
             }
+            #alone
         }
     })
 }
@@ -723,6 +761,8 @@ fn spelled(input: &DeriveInput, args: ArgArgs, at: &Attribute) -> Result<TokenSt
             const OPTIONAL: bool = true;
         )
     });
+    // What `#[command]`'s order check reads (ADR-022).
+    let order = order_const(args.positional.is_some());
 
     Ok(quote! {
         #[doc = #ctor_doc]
@@ -733,6 +773,7 @@ fn spelled(input: &DeriveInput, args: ArgArgs, at: &Attribute) -> Result<TokenSt
         #[automatically_derived]
         impl ::hicli::Arg for #ty {
             #optional
+            #order
             fn parser() -> impl ::hicli::bpaf::Parser<Self> {
                 #ctor()
             }
@@ -744,6 +785,20 @@ fn spelled(input: &DeriveInput, args: ArgArgs, at: &Attribute) -> Result<TokenSt
             }
         }
     })
+}
+
+/// The hidden const a spelled type claims its kind with: `__POSITIONAL` for a
+/// positional, `__NAMED` for an option or a switch (ADR-022).
+fn order_const(positional: bool) -> TokenStream {
+    if positional {
+        quote!(
+            const __POSITIONAL: bool = true;
+        )
+    } else {
+        quote!(
+            const __NAMED: bool = true;
+        )
+    }
 }
 
 /// The body of `parser_with_help`: the bpaf chain for this spelling.
@@ -1256,31 +1311,82 @@ mod tests {
 
     // --- composed mode -----------------------------------------------------------
 
+    /// One field of a composed struct, as the expected expansion needs it:
+    /// its name, the type its consts are read from (`Option` looked
+    /// through), its type as written, and whether it is an `Option`.
+    struct F(&'static str, TokenStream, &'static str, bool);
+
     /// The two items a composed struct expands into, with `body` as the
-    /// constructor's composition.
-    /// `plain` are the types of the fields that are not `Option`: the
-    /// composite's `OPTIONAL` is the AND of theirs.
+    /// constructor's composition. The composite's `OPTIONAL` is the AND of
+    /// its plain fields'; `__POSITIONAL` and `__NAMED` the OR of every
+    /// field's; one order assertion follows per pair of fields.
     fn composed_items(
         vis: TokenStream,
         ty: &str,
         ctor: &str,
-        plain: &[TokenStream],
+        fields: &[F],
         body: TokenStream,
     ) -> String {
-        composed_with_checks(vis, ty, ctor, plain, body, TokenStream::new())
+        composed_with_checks(vis, ty, ctor, fields, body, TokenStream::new())
     }
 
     /// The same, with `checks` — the `Option` fields' assertions — between
-    /// the constructor and the impl.
+    /// the constructor and the impl, before the order assertions.
     fn composed_with_checks(
         vis: TokenStream,
         ty: &str,
         ctor: &str,
-        plain: &[TokenStream],
+        fields: &[F],
         body: TokenStream,
         checks: TokenStream,
     ) -> String {
-        let plain = plain.iter().map(|t| quote!(<#t as ::hicli::Arg>::OPTIONAL));
+        composed_full(vis, ty, ctor, fields, body, checks, TokenStream::new())
+    }
+
+    /// The order assertion between two fields.
+    fn field_order(earlier: &F, later: &F) -> TokenStream {
+        let (pi, ti, wi) = (earlier.0, &earlier.1, earlier.2);
+        let (pj, tj, wj) = (later.0, &later.1, later.2);
+        let message = format!(
+            "field `{pj}: {wj}` is an option, but it comes after field `{pi}: {wi}`, which takes \
+             a positional: bpaf reads options before positionals, so move field `{pj}` before \
+             field `{pi}`"
+        );
+        quote!(
+            const _: () = ::core::assert!(
+                !(<#ti as ::hicli::Arg>::__POSITIONAL && <#tj as ::hicli::Arg>::__NAMED),
+                #message
+            );
+        )
+    }
+
+    /// Everything, with `alone` — the `__parser_alone` override — last in
+    /// the impl.
+    fn composed_full(
+        vis: TokenStream,
+        ty: &str,
+        ctor: &str,
+        fields: &[F],
+        body: TokenStream,
+        checks: TokenStream,
+        alone: TokenStream,
+    ) -> String {
+        let plain = fields
+            .iter()
+            .filter(|f| !f.3)
+            .map(|F(_, t, _, _)| quote!(<#t as ::hicli::Arg>::OPTIONAL));
+        let positional = fields
+            .iter()
+            .map(|F(_, t, _, _)| quote!(<#t as ::hicli::Arg>::__POSITIONAL));
+        let named = fields
+            .iter()
+            .map(|F(_, t, _, _)| quote!(<#t as ::hicli::Arg>::__NAMED));
+        let mut orders = Vec::new();
+        for (j, later) in fields.iter().enumerate() {
+            for earlier in &fields[..j] {
+                orders.push(field_order(earlier, later));
+            }
+        }
         let ty: Ident = syn::parse_str(ty).expect("an ident");
         let ctor: Ident = syn::parse_str(ctor).expect("an ident");
         let doc = format!("The parser `#[derive(Arg)]` wrote for [`{ty}`].");
@@ -1293,12 +1399,16 @@ mod tests {
                 #body
             }
             #checks
+            #(#orders)*
             #[automatically_derived]
             impl ::hicli::Arg for #ty {
                 const OPTIONAL: bool = true #(&& #plain)*;
+                const __POSITIONAL: bool = false #(|| #positional)*;
+                const __NAMED: bool = false #(|| #named)*;
                 fn parser() -> impl ::hicli::bpaf::Parser<Self> {
                     #ctor()
                 }
+                #alone
             }
         }
         .to_string()
@@ -1327,7 +1437,10 @@ mod tests {
             quote!(pub),
             "Search",
             "search",
-            &[],
+            &[
+                F("limit", quote!(Limit), "Option<Limit>", true),
+                F("key", quote!(a::Key), "std::option::Option<a::Key>", true),
+            ],
             quote! {
                 let limit = <Limit as ::hicli::Arg>::parser().optional();
                 let key = <a::Key as ::hicli::Arg>::parser().optional();
@@ -1346,7 +1459,7 @@ mod tests {
             quote!(pub),
             "Search",
             "search",
-            &[],
+            &[F("limit", quote!(Limit), "Option<Limit>", true)],
             quote! {
                 let limit = <Limit as ::hicli::ArgHelp>::parser_with_help("At most this many").optional();
                 ::hicli::bpaf::construct!(Search { limit })
@@ -1365,7 +1478,10 @@ mod tests {
             quote!(pub),
             "S",
             "s",
-            &[quote!(Query)],
+            &[
+                F("a", quote!(Limit), "Option<Limit>", true),
+                F("b", quote!(Query), "Query", false),
+            ],
             quote! {
                 let a = <Limit as ::hicli::Arg>::parser().optional();
                 let b = <Query as ::hicli::Arg>::parser();
@@ -1408,7 +1524,10 @@ mod tests {
             quote!(pub),
             "ShareOpts",
             "share_opts",
-            &[quote!(Apply), quote!(Yes)],
+            &[
+                F("a", quote!(Apply), "Apply", false),
+                F("b", quote!(Yes), "Yes", false),
+            ],
             quote! {
                 let a = <Apply as ::hicli::Arg>::parser();
                 let b = <Yes as ::hicli::Arg>::parser();
@@ -1425,7 +1544,11 @@ mod tests {
             quote!(),
             "Listing",
             "listing",
-            &[quote!(SortOpt), quote!(crate::Kind), quote!(Query)],
+            &[
+                F("sort", quote!(SortOpt), "SortOpt", false),
+                F("type", quote!(crate::Kind), "crate::Kind", false),
+                F("query", quote!(Query), "Query", false),
+            ],
             quote! {
                 let sort = <SortOpt as ::hicli::Arg>::parser();
                 let r#type = <crate::Kind as ::hicli::Arg>::parser();
@@ -1449,7 +1572,10 @@ mod tests {
             quote!(pub),
             "Listing",
             "listing",
-            &[quote!(SortOpt), quote!(Query)],
+            &[
+                F("by", quote!(SortOpt), "SortOpt", false),
+                F("query", quote!(Query), "Query", false),
+            ],
             quote! {
                 let by = <SortOpt as ::hicli::ArgHelp>::parser_with_help("Order for this listing");
                 let query = <Query as ::hicli::Arg>::parser();
@@ -1465,17 +1591,55 @@ mod tests {
             "/// Global options\n/// for playr\n///\n/// Rustdoc only.\n\
              pub struct Globals { node: NodeOpt }",
         );
-        let want = composed_items(
+        let want = composed_full(
             quote!(pub),
             "Globals",
             "globals",
-            &[quote!(NodeOpt)],
+            &[F("node", quote!(NodeOpt), "NodeOpt", false)],
             quote! {
                 let node = <NodeOpt as ::hicli::Arg>::parser();
                 ::hicli::bpaf::construct!(Globals { node }).group_help("Global options for playr")
             },
+            TokenStream::new(),
+            // Alone in a command, the same composition without the heading.
+            quote! {
+                fn __parser_alone() -> impl ::hicli::bpaf::Parser<Self> {
+                    #[allow(unused_imports)]
+                    use ::hicli::bpaf::Parser as _;
+                    let node = <NodeOpt as ::hicli::Arg>::parser();
+                    ::hicli::bpaf::construct!(Globals { node })
+                }
+            },
         );
         assert_eq!(got, want);
+    }
+
+    #[test]
+    fn a_composite_without_a_heading_keeps_the_default_parser_alone() {
+        let got = expansion("pub struct S { a: A }");
+        assert!(!got.contains("__parser_alone"), "{got}");
+    }
+
+    #[test]
+    fn spelled_impls_claim_their_kind() {
+        let pos = expansion("/// x\n#[arg(positional)]\npub struct Id(String);");
+        assert!(pos.contains("const __POSITIONAL : bool = true ;"), "{pos}");
+        assert!(!pos.contains("__NAMED"), "{pos}");
+        for src in [
+            "/// x\n#[arg(long, metavar = \"M\")]\npub struct Id(String);",
+            "/// x\n#[arg(short = 'v')]\npub struct V(bool);",
+            "/// x\n#[arg(long = \"by\", metavar = \"K\", env = \"K\")]\npub enum K { A, B }",
+        ] {
+            let named = expansion(src);
+            assert!(named.contains("const __NAMED : bool = true ;"), "{named}");
+            assert!(!named.contains("__POSITIONAL"), "{named}");
+        }
+        // bpaf mode claims nothing: the defaults stay.
+        let bpaf = expansion("pub struct Id(String);");
+        assert!(
+            !bpaf.contains("__POSITIONAL") && !bpaf.contains("__NAMED"),
+            "{bpaf}"
+        );
     }
 
     #[test]
@@ -1581,6 +1745,20 @@ mod tests {
                 const OPTIONAL: bool = true;
             )
         });
+        // Read off the chain these goldens already spell out in full;
+        // `spelled_impls_claim_their_kind` pins the rule on its own.
+        let order = if chain
+            .to_string()
+            .contains(":: hicli :: bpaf :: positional ::")
+        {
+            quote!(
+                const __POSITIONAL: bool = true;
+            )
+        } else {
+            quote!(
+                const __NAMED: bool = true;
+            )
+        };
         let ty: Ident = syn::parse_str(ty).expect("an ident");
         let ctor: Ident = syn::parse_str(ctor).expect("an ident");
         let doc = format!("The parser `#[derive(Arg)]` wrote for [`{ty}`].");
@@ -1593,6 +1771,7 @@ mod tests {
             #[automatically_derived]
             impl ::hicli::Arg for #ty {
                 #optional
+                #order
                 fn parser() -> impl ::hicli::bpaf::Parser<Self> {
                     #ctor()
                 }

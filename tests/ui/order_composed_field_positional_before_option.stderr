@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: field `force: Force` is an option, but it comes after field `name: Name`, which takes a positional: bpaf reads options before positionals, so move field `force` before field `name`
+  --> tests/ui/order_composed_field_positional_before_option.rs:20:16
+   |
+20 |     pub force: Force,
+   |                ^^^^^ evaluation of `_` failed here

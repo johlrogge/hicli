@@ -432,7 +432,8 @@ and the ADR-005 spike (2026-09-17, see each ADR's "Consequences"):**
   parser-of-parser with a confusing `Clone` error downstream; the trailing comma
   (`construct!(a(),)`) is what yields the bare `A`. Arity 0 is `pure(())`.
 - **bpaf's positionals-last rule leaks into a `#[command]` function's parameter
-  order**, and the macro cannot check it: since arguments are composed with
+  order** (checked at compile time for derived types since ADR-022; what follows
+  still holds for hand-written and bpaf-mode ones): since arguments are composed with
   `construct!` in declaration order, an argument struct containing a positional
   must be declared *after* every struct that doesn't (switches/options first,
   positionals last — see the Risks section and `EventRef`/`ShareOpts` in
@@ -795,14 +796,16 @@ glued form. This keeps the standard rule that a word starting with `-` is an opt
   when `#[derive(Bpaf)]` itself rejects an argument struct, are reported through `bpaf_derive`, one
   layer removed from `#[command]`'s own diagnostics. **Win = locality + testability + structural
   de-duplication, not zero cost.**
-- **bpaf's positionals-last rule becomes a `#[command]` parameter-order rule the macro cannot
-  enforce.** Argument structs are composed with `construct!` in declaration order, so a struct
-  containing a positional must be the last one in the signature that has one; getting this wrong
-  is a panic from `bpaf` when `--help` renders (in any build; hicli renders it once at fold time in
-  debug builds so the first debug run or test hits it, #11), not a compile error from `#[command]` — it has no
-  way to see inside `EventDir`/`ShareOpts` to know which is which. Mitigated by convention (declare
-  switches/options first, positionals last) and by the example CLI + moniker's real argument
-  structs exercising the rule, not by the macro catching it.
+- **bpaf's positionals-last rule becomes a `#[command]` parameter-order rule.** Argument structs
+  are composed with `construct!` in declaration order, so a struct containing a positional must
+  come after every struct with an option; `bpaf` itself checks it only when `--help` renders, and
+  panics (in any build). **For derived types it is a compile error** (ADR-022, #11): the derive
+  sets hidden `Arg::__POSITIONAL`/`__NAMED` consts (a composed struct ORs its fields' and asserts
+  its own field order), and `#[command]` emits one item-level `const` assertion per pair of parsed
+  parameters, naming both and saying which to move. **For hand-written and bpaf-mode types it is a
+  debug-build panic at fold time**: they claim nothing (both consts default to `false`), so hicli
+  renders `--help` once when the tree is built in a debug build, and the first debug run or test
+  hits it.
 - **bpaf vs clap UX — two known deltas:** help text not byte-identical (target semantic
   equivalence); globals live at the top level, accepted anywhere; a subtree's options are an
   options-only `#[group(args = T)]` (ADR-020), accepted anywhere after the group's name, received

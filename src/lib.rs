@@ -454,6 +454,22 @@ pub use bpaf;
 /// not the typed one — a `--flag` is still accepted anywhere on the command
 /// line.)
 ///
+/// For types `#[derive(Arg)]` spelled or composed, a broken order is a
+/// compile error (ADR-022), pointing at the parameter to move:
+///
+/// ```text
+/// error[E0080]: evaluation panicked: `force: Force` is an option, but it comes
+/// after `name: Name`, which takes a positional: bpaf reads a command's options
+/// before its positionals, so move `force` before `name`
+/// ```
+///
+/// A hand-written or bpaf-mode type claims nothing, and a debug build catches
+/// its order when the app is built (it renders `--help` once).
+///
+/// A command whose **only** parsed parameter is a composed struct drops the
+/// struct's heading, so its rows share "Available options:" with
+/// `-h, --help`, which `bpaf` always prints there.
+///
 /// `#[command]` has no parameter attributes and never sees an argument's
 /// spelling: positionals, switches, help, guards and defaults all live in the
 /// argument type — spelled by [`#[derive(Arg)]`](derive@Arg)'s
@@ -1278,7 +1294,12 @@ pub use arg::{complete_dirs, complete_files, complete_with, Arg, ArgHelp, Candid
 ///   comment, no heading.
 /// - **`Option<T>`** is a field as it is a parameter: `T`'s parser made
 ///   optional, for a `T` that is required.
-/// - **Declare positionals last**, as for a command's parameters.
+/// - **Declare positionals last**, as for a command's parameters: a field
+///   whose type takes a positional before one whose type is an option is a
+///   compile error (ADR-022).
+/// - **Alone in a command, no heading**: when the struct is a command's only
+///   parsed parameter its heading is dropped, so its rows share "Available
+///   options:" with `-h, --help`. Globals and group options keep it.
 ///
 /// The derive sets [`Arg::OPTIONAL`] to the AND of the fields' (an
 /// `Option<T>` field counts as optional): `Filters` above succeeds with none of

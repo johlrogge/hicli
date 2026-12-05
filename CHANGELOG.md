@@ -39,6 +39,28 @@ Before 1.0, a minor version may carry breaking changes; they are listed under
 - **mdma-cli:** the `--help` re-parse that cut out the Usage paragraph can go — the
   line is already there; tests on `App::parse` errors move from `ParseFailure` to
   `Stop` (`let Err(Stop::Usage(e)) = r`, then `e.message()` / `e.usage()`).
+- A positional before an option in a `#[command]`'s parameters, or in a composed
+  struct's fields, is a compile error when both types are `#[derive(Arg)]`
+  spelled or composed (an `Option<T>` counts as `T`). It used to be a bpaf panic
+  when `--help` rendered (in debug builds, when the app was built):
+  ``error[E0080]: evaluation panicked: `force: Force` is an option, but it comes
+  after `name: Name`, which takes a positional: bpaf reads a command's options
+  before its positionals, so move `force` before `name` ``. Move the parameter
+  or field it points at. Hand-written and `#[derive(Bpaf)]` types claim nothing
+  and keep the debug-build check (#11, ADR-022).
+- `Arg` has three hidden, defaulted items (`__POSITIONAL`, `__NAMED`,
+  `__parser_alone`) that the derive sets; a hand-written impl needs no change.
+  A one-parameter `#[command]` now expands to
+  `<T as Arg>::__parser_alone()` instead of `<T as Arg>::parser()`
+  (ADR-022).
+
+### Changed
+
+- A command whose only parsed parameter is a composed struct drops the struct's
+  heading in its `--help`: the rows sit with `-h, --help` under
+  "Available options:" instead of under a heading that left `-h, --help` alone
+  below it. Beside other parameters, as globals and as group options the
+  heading stays (#45, ADR-022).
 
 ### Added
 

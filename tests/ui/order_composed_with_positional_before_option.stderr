@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: `limit: Limit` is an option, but it comes after `r: Renaming`, which takes a positional: bpaf reads a command's options before its positionals, so move `limit` before `r`
+  --> tests/ui/order_composed_with_positional_before_option.rs:32:31
+   |
+32 | fn rename(r: Renaming, limit: Limit, ctx: &Ctx) {
+   |                               ^^^^^ evaluation of `_` failed here

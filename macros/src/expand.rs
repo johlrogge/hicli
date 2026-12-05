@@ -16,7 +16,9 @@ use quote::quote;
 use syn::{Ident, LitStr, Type};
 
 use crate::parse::{CommandFn, CurriedParam, Slot};
-use crate::shared::{handle_doc, not_already_optional, option_inner, qualified_call};
+use crate::shared::{
+    handle_doc, not_already_optional, option_inner, order_checks, qualified_call, Declared, Place,
+};
 
 /// Expand a validated [`CommandFn`] into the function and its handle.
 pub(crate) fn expand(c: CommandFn) -> TokenStream {
@@ -35,6 +37,7 @@ pub(crate) fn expand(c: CommandFn) -> TokenStream {
         arg_tys,
         helps,
         bindings,
+        names,
         slots,
         ctx_ty,
         item,
@@ -55,8 +58,19 @@ pub(crate) fn expand(c: CommandFn) -> TokenStream {
         .iter()
         .filter(|a| a.path().is_ident("cfg"))
         .collect();
-    let checks = arg_tys.iter().filter_map(option_inner).map(|inner| {
-        let check = not_already_optional(inner);
+    let optional_checks = arg_tys
+        .iter()
+        .filter_map(option_inner)
+        .map(not_already_optional);
+    // One per pair of parsed parameters: none claiming a positional before
+    // one claiming an option (ADR-022). The curried parameter is not here.
+    let declared: Vec<Declared<'_>> = names
+        .iter()
+        .zip(&arg_tys)
+        .map(|(name, ty)| Declared { name, ty })
+        .collect();
+    let order_checks = order_checks(&declared, Place::Parameter);
+    let checks = optional_checks.chain(order_checks).map(|check| {
         quote! {
             #(#cfgs)*
             #check
@@ -178,7 +192,13 @@ fn parser_for(
 /// not somewhere inside a generated handle. A parameter with an `# Arguments`
 /// entry is `<T as ::hicli::ArgHelp>::parser_with_help("…")` instead, spanned
 /// the same way, so a type that cannot take an override says so there.
+///
+/// A command's **only** parsed parameter, with no `# Arguments` entry, is
+/// `<T as ::hicli::Arg>::__parser_alone()`: a composed struct drops its
+/// heading there, so its rows and `-h, --help` share "Available options:"
+/// (ADR-022); every other type's is its `parser()`.
 fn parser_block(arg_tys: &[Type], helps: &[Option<String>], bindings: &[Ident]) -> TokenStream {
+    let alone = bindings.len() == 1;
     let lets = bindings
         .iter()
         .zip(arg_tys)
@@ -192,6 +212,12 @@ fn parser_block(arg_tys: &[Type], helps: &[Option<String>], bindings: &[Ident]) 
             // Spanned over the whole type (see `qualified`), so a type that is
             // not an argument type is reported once, on all of it.
             let parser = match help {
+                None if alone => qualified_call(
+                    target,
+                    quote!(::hicli::Arg),
+                    quote!(__parser_alone),
+                    quote!(),
+                ),
                 None => qualified_call(target, quote!(::hicli::Arg), quote!(parser), quote!()),
                 Some(h) => qualified_call(
                     target,
@@ -256,6 +282,10 @@ mod tests {
              /// ```\n\
              pub fn create(r: EventRef, t: Title, ctx: &Ctx) -> Outcome { work() }",
         );
+        let order = order(
+            ("r", quote!(EventRef), "EventRef"),
+            ("t", quote!(Title), "Title"),
+        );
         let want = quote! {
             #[doc = " create an event"]
             #[doc = ""]
@@ -288,9 +318,122 @@ mod tests {
                 .alias("mk")
                 .hide()
             }
+            #order
         }
         .to_string();
         assert_eq!(got, want);
+    }
+
+    /// The order assertion `earlier` before `later` raises: `ti`/`tj` are the
+    /// types the consts are read from, `wi`/`wj` the types as written.
+    fn order(
+        (pi, ti, wi): (&str, TokenStream, &str),
+        (pj, tj, wj): (&str, TokenStream, &str),
+    ) -> TokenStream {
+        let message = format!(
+            "`{pj}: {wj}` is an option, but it comes after `{pi}: {wi}`, which takes a \
+             positional: bpaf reads a command's options before its positionals, so move `{pj}` \
+             before `{pi}`"
+        );
+        quote!(
+            const _: () = ::core::assert!(
+                !(<#ti as ::hicli::Arg>::__POSITIONAL && <#tj as ::hicli::Arg>::__NAMED),
+                #message
+            );
+        )
+    }
+
+    #[test]
+    fn no_order_assertion_at_arity_zero_or_one() {
+        for src in [
+            "/// v\nfn version() {}",
+            "/// add\nfn add(t: Title, ctx: &Ctx) {}",
+            "/// add\nfn add(t: Option<Title>) {}",
+        ] {
+            let got = expansion("", src);
+            assert!(!got.contains("__POSITIONAL"), "{got}");
+        }
+    }
+
+    #[test]
+    fn arity_three_asserts_every_pair_in_order() {
+        let got = expansion(
+            "",
+            "/// go\n#[cfg(unix)]\nfn go(a: A, b: Option<m::B>, c: C, ctx: &Ctx) {}",
+        );
+        assert_eq!(got.matches("__POSITIONAL").count(), 3, "{got}");
+        let ab = order(("a", quote!(A), "A"), ("b", quote!(m::B), "Option<m::B>"));
+        let ac = order(("a", quote!(A), "A"), ("c", quote!(C), "C"));
+        let bc = order(("b", quote!(m::B), "Option<m::B>"), ("c", quote!(C), "C"));
+        let c = check(quote!(m::B), "m::B");
+        // After the `Option` check, each with the function's `#[cfg]`.
+        let tail = quote!(
+            #[cfg(unix)] #c
+            #[cfg(unix)] #ab
+            #[cfg(unix)] #ac
+            #[cfg(unix)] #bc
+        )
+        .to_string();
+        assert!(got.ends_with(&tail), "{got}");
+    }
+
+    #[test]
+    fn the_curried_parameter_is_not_ordered() {
+        let got = expansion(
+            "curried",
+            "/// go\nfn go(s: SourceName, d: DownloadId, t: Target, ctx: &Ctx) {}",
+        );
+        assert_eq!(got.matches("__POSITIONAL").count(), 1, "{got}");
+        let dt = order(
+            ("d", quote!(DownloadId), "DownloadId"),
+            ("t", quote!(Target), "Target"),
+        );
+        assert!(got.ends_with(&dt.to_string()), "{got}");
+    }
+
+    #[test]
+    fn a_lone_parameter_uses_parser_alone() {
+        let got = expansion("", "/// tune\nfn tune(s: Settings, ctx: &Ctx) {}");
+        assert!(
+            got.contains("let a0 = < Settings as :: hicli :: Arg > :: __parser_alone () ;"),
+            "{got}"
+        );
+        let opt = expansion("", "/// tune\nfn tune(s: Option<Settings>) {}");
+        assert!(
+            opt.contains(
+                "let a0 = < Settings as :: hicli :: Arg > :: __parser_alone () . optional () ;"
+            ),
+            "{opt}"
+        );
+        // Two parsed parameters: each is its type's `parser()`.
+        let two = expansion("", "/// tune\nfn tune(s: Settings, n: Name) {}");
+        assert!(!two.contains("__parser_alone"), "{two}");
+    }
+
+    #[test]
+    fn a_lone_parameter_with_an_arguments_entry_keeps_its_override() {
+        let got = expansion(
+            "",
+            "/// list\n///\n/// # Arguments\n///\n/// * `by` - Order\nfn list(by: SortOpt) {}",
+        );
+        assert!(!got.contains("__parser_alone"), "{got}");
+        assert!(
+            got.contains("< SortOpt as :: hicli :: ArgHelp > :: parser_with_help (\"Order\")"),
+            "{got}"
+        );
+    }
+
+    #[test]
+    fn a_curried_command_with_one_parsed_parameter_uses_parser_alone() {
+        let got = expansion(
+            "curried",
+            "/// cancel\nfn cancel(s: SourceName, d: Settings, ctx: &Ctx) {}",
+        );
+        assert!(
+            got.contains("let a1 = < Settings as :: hicli :: Arg > :: __parser_alone () ;"),
+            "{got}"
+        );
+        assert!(!got.contains("< SourceName as :: hicli :: Arg >"), "{got}");
     }
 
     #[test]
@@ -308,6 +451,10 @@ mod tests {
              /// * `by` - Order for\n\
              ///   this listing\n\
              pub fn list(d: Descending, by: SortOpt, ctx: &Ctx) {}",
+        );
+        let order = order(
+            ("d", quote!(Descending), "Descending"),
+            ("by", quote!(SortOpt), "SortOpt"),
         );
         let want = quote! {
             #[doc = " list tracks"]
@@ -336,6 +483,7 @@ mod tests {
                 )
                 .details("Prints one track per line.")
             }
+            #order
         }
         .to_string();
         assert_eq!(got, want);
@@ -360,6 +508,10 @@ mod tests {
             "/// list tracks\npub fn list(d: Descending, limit: Option<Limit>, ctx: &Ctx) {}",
         );
         let c = check(quote!(Limit), "Limit");
+        let o = order(
+            ("d", quote!(Descending), "Descending"),
+            ("limit", quote!(Limit), "Option<Limit>"),
+        );
         let want = quote! {
             #[doc = " list tracks"]
             pub fn list(d: Descending, limit: Option<Limit>, ctx: &Ctx) {}
@@ -382,6 +534,7 @@ mod tests {
                 )
             }
             #c
+            #o
         }
         .to_string();
         assert_eq!(got, want);
@@ -440,7 +593,7 @@ mod tests {
                     {
                         #[allow(unused_imports)]
                         use ::hicli::bpaf::Parser as _;
-                        let a1 = <DownloadId as ::hicli::Arg>::parser().optional();
+                        let a1 = <DownloadId as ::hicli::Arg>::__parser_alone().optional();
                         ::hicli::bpaf::construct!(a1,)
                     },
                     |a1, a0: SourceName, ctx: &Ctx| cancel(a0, a1, ctx),
@@ -455,10 +608,10 @@ mod tests {
     }
 
     #[test]
-    fn without_an_arguments_section_the_expansion_is_unchanged() {
+    fn without_an_arguments_section_the_type_builds_its_own_parser() {
         let plain = expansion("", "/// list tracks\npub fn list(by: SortOpt) {}");
         assert!(
-            plain.contains("< SortOpt as :: hicli :: Arg > :: parser ()"),
+            plain.contains("< SortOpt as :: hicli :: Arg > :: __parser_alone ()"),
             "{plain}"
         );
         assert!(!plain.contains("ArgHelp"), "{plain}");
@@ -488,7 +641,7 @@ mod tests {
                     "cancel",
                     "cancel a download",
                     {
-                        let a1 = <DownloadId as ::hicli::Arg>::parser();
+                        let a1 = <DownloadId as ::hicli::Arg>::__parser_alone();
                         ::hicli::bpaf::construct!(a1,)
                     },
                     |a1, a0: SourceName, ctx: &Ctx| cancel(a0, a1, ctx),
@@ -520,7 +673,8 @@ mod tests {
             ),
             "{got}"
         );
-        assert!(got.ends_with(". alias (\"mv\") }"), "{got}");
+        // The handle ends with its alias; the order assertion follows it.
+        assert!(got.contains(". alias (\"mv\") } const _"), "{got}");
     }
 
     #[test]
@@ -633,8 +787,8 @@ mod tests {
         );
         // The parameter's type is resolved through `Arg`, bound to a local …
         assert!(
-            got.contains("let a0 = < Title as :: hicli :: Arg > :: parser ()"),
-            "arity 1 lost its `Arg::parser()` binding:\n{got}"
+            got.contains("let a0 = < Title as :: hicli :: Arg > :: __parser_alone ()"),
+            "arity 1 lost its `Arg::__parser_alone()` binding:\n{got}"
         );
         // … and composed with the trailing comma, which is load-bearing:
         // `construct!(a0)` would yield a parser-of-parser, not a `Title`.

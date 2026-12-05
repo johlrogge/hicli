@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: `force: Force` is an option, but it comes after `name: Option<Name>`, which takes a positional: bpaf reads a command's options before its positionals, so move `force` before `name`
+  --> tests/ui/order_optional_positional_before_option.rs:20:38
+   |
+20 | fn create(name: Option<Name>, force: Force, ctx: &Ctx) {
+   |                                      ^^^^^ evaluation of `_` failed here

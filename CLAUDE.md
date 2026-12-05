@@ -119,6 +119,13 @@ Run `just ci` before considering any change done.
   — and a command's `Failure::Usage` is printed the same way with its own usage
   line. bpaf's prose is read in one file, `src/bpaf_text.rs`, pinned by
   `tests/bpaf_contract.rs`.
+  And — for #11 and #45 (ADR-022) — a positional before an option in a command's
+  parameters or a composed struct's fields is a compile error: the derive
+  sets hidden `Arg::__POSITIONAL`/`__NAMED` consts and `#[command]` asserts
+  each pair at item level (a hand-written or bpaf-mode type claims nothing
+  and keeps the debug-build fold check); a command's lone composed parameter
+  drops its heading (hidden `Arg::__parser_alone`), so its rows share
+  "Available options:" with `-h, --help`.
   **The bar for a new mechanism** is our own analysis of real consumer code
   (mdma-cli, moniker, ctx): it removes redundancy, makes the code more
   expressive, or makes it more consistent. We own the experience; a consumer not
@@ -131,7 +138,9 @@ Run `just ci` before considering any change done.
   tuple-struct composition, `Vec<T>` of an argument type, an override for a
   composite's heading, `Option` for a curried parameter or a group's `args`,
   `#[arg(parser = …)]`, completion masks, globals-aware completion, a const
-  path for `missing`, a `{command}` placeholder.
+  path for `missing`, a `{command}` placeholder,
+  the general #45 rule (drop a composite's heading whenever no other parameter
+  has options), public ordering consts for hand-written impls.
   Rejected outright, not just deferred: `inventory`-style auto-registration,
   and `#[arg]` on a field (ADR-019).
 - **No implicit `$PATH` scanning** for external subcommand discovery — allowlist by

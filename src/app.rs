@@ -192,10 +192,12 @@ impl<G: 'static, Ctx: 'static> App<G, Ctx> {
             parser = parser.version(version.as_str());
         }
         // bpaf checks that every positional comes after every option only when
-        // help renders — and then panics, in any build. A debug build renders
-        // it once here, so a broken order fails where the tree is built
-        // instead of at a user's `--help`. (Not `check_invariants`: it prints
-        // to stdout.)
+        // help renders — and then panics, in any build. For derived argument
+        // types `#[command]` makes a broken order a compile error (ADR-022);
+        // hand-written and bpaf-mode types claim nothing, so a debug build
+        // still renders help once here as their backstop, failing where the
+        // tree is built instead of at a user's `--help`. (Not
+        // `check_invariants`: it prints to stdout.)
         #[cfg(debug_assertions)]
         {
             let _ = parser.run_inner(&["--help"][..]);
