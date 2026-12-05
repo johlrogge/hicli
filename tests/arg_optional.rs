@@ -8,7 +8,7 @@ use std::num::NonZeroUsize;
 use std::str::FromStr;
 
 use hicli::bpaf::{pure, Bpaf, Parser};
-use hicli::{app, cli, command, exit_code_for, group, App, Arg, Candidate, Choice};
+use hicli::{app, cli, command, group, App, Arg, Candidate, Choice, Stop};
 
 /// Records what each command was handed.
 #[derive(Default)]
@@ -184,15 +184,18 @@ fn ran(args: Vec<String>) -> String {
 /// `args`' help page.
 fn help_of(args: Vec<String>) -> String {
     let e = app().parse(args).err().expect("--help short-circuits");
-    assert_eq!(exit_code_for(&e), 0);
+    assert_eq!(e.exit_code(), 0);
     e.unwrap_stdout()
 }
 
 /// `args`' usage error.
 fn error_of(args: Vec<String>) -> String {
     let e = app().parse(args).err().expect("a usage error");
-    assert_eq!(exit_code_for(&e), 2);
-    e.unwrap_stderr()
+    assert_eq!(e.exit_code(), 2);
+    match e {
+        Stop::Usage(e) => e.message(),
+        Stop::Output(o) => panic!("not a usage error: {o:?}"),
+    }
 }
 
 fn limit_of(n: usize) -> Limit {

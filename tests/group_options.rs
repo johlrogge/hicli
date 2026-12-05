@@ -8,7 +8,7 @@
 
 use std::cell::RefCell;
 
-use hicli::{app, cli, command, exit_code_for, group, App, Arg};
+use hicli::{app, cli, command, group, App, Arg, Stop};
 
 /// The shared context. Every command records what it received.
 pub struct Ctx {
@@ -96,14 +96,17 @@ fn ran(args: Vec<String>) -> (Vec<&'static str>, Vec<String>) {
 /// `app <args…>`'s usage error, which must exit 2.
 fn error_of(args: Vec<String>) -> String {
     let e = app().parse(args).err().expect("a usage error");
-    assert_eq!(exit_code_for(&e), 2);
-    e.unwrap_stderr()
+    assert_eq!(e.exit_code(), 2);
+    match e {
+        Stop::Usage(e) => e.message(),
+        Stop::Output(o) => panic!("not a usage error: {o:?}"),
+    }
 }
 
 /// `app <args…>`'s help, which must exit 0.
 fn help_of(args: Vec<String>) -> String {
     let e = app().parse(args).err().expect("--help short-circuits");
-    assert_eq!(exit_code_for(&e), 0);
+    assert_eq!(e.exit_code(), 0);
     e.unwrap_stdout()
 }
 
@@ -306,9 +309,9 @@ fn both_named_group_options_are_bracketed_once_by_their_long_names() {
         .parse(cli! { archive -f list })
         .err()
         .expect("a usage error");
-    assert_eq!(exit_code_for(&e), 2);
+    assert_eq!(e.exit_code(), 2);
     assert_eq!(
-        e.unwrap_stderr(),
+        e.into_bpaf().unwrap_stderr(),
         "`archive list` does not accept `[--force] [--keep=N]`"
     );
     let help = a()

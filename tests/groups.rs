@@ -245,7 +245,7 @@ fn the_underscored_group_spelling_is_not_a_command() {
         .parse(cli! { add_admin grant })
         .err()
         .expect("expected a parse failure");
-    assert_eq!(hicli::exit_code_for(&e), 2);
+    assert_eq!(e.exit_code(), 2);
 }
 
 #[test]
@@ -276,7 +276,7 @@ fn a_configured_out_command_is_not_registered() {
         .parse(cli! { event roster })
         .err()
         .expect("`roster` is not compiled, so it is not a command");
-    assert_eq!(hicli::exit_code_for(&e), 2);
+    assert_eq!(e.exit_code(), 2);
 
     let e = app_by_macro()
         .parse(cli! { event --help })

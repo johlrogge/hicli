@@ -13,7 +13,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use hicli::bpaf::{pure, Bpaf};
-use hicli::{app, cli, command, exit_code_for, App, Arg, Failure};
+use hicli::{app, cli, command, App, Arg, Failure};
 
 /// Records what ran, so a test can assert the parsed value.
 pub struct Ctx {
@@ -61,9 +61,9 @@ fn the_two_word_form_is_a_usage_error_naming_the_glued_form() {
         .parse(cli! { list "--added" "-7" })
         .err()
         .expect("expected a parse failure");
-    assert_eq!(exit_code_for(&e), 2);
+    assert_eq!(e.exit_code(), 2);
     assert_eq!(
-        e.unwrap_stderr(),
+        e.into_bpaf().unwrap_stderr(),
         "`--added` requires an argument `DAYS`, got a flag `-7`, \
          try `--added=-7` to use it as an argument"
     );

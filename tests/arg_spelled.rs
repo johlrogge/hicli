@@ -5,7 +5,7 @@
 //! None of the spelled types below derive `Bpaf`. Everything is in-process.
 
 use hicli::bpaf::{pure, Bpaf, Parser};
-use hicli::{app, cli, command, exit_code_for, App, Arg, Candidate, Choice};
+use hicli::{app, cli, command, App, Arg, Candidate, Choice, Stop};
 
 /// The shared context: nothing here runs a command.
 pub struct Ctx;
@@ -105,16 +105,19 @@ fn app() -> App<(), Ctx> {
 /// `app <args…>`'s help, which must exit 0.
 fn help_of(args: Vec<String>) -> String {
     let e = app().parse(args).err().expect("--help short-circuits");
-    assert_eq!(exit_code_for(&e), 0);
+    assert_eq!(e.exit_code(), 0);
     e.unwrap_stdout()
 }
 
 /// `app <args…>`'s usage error, which must exit 2.
 fn error_of(args: Vec<String>) -> String {
     let e = app().parse(args.clone()).err().expect("a usage error");
-    assert_eq!(exit_code_for(&e), 2);
+    assert_eq!(e.exit_code(), 2);
     assert_eq!(app().run_with_args(args, |_| Ok(Ctx)), 2);
-    e.unwrap_stderr()
+    match e {
+        Stop::Usage(e) => e.message(),
+        Stop::Output(o) => panic!("not a usage error: {o:?}"),
+    }
 }
 
 /// `T`'s parser run alone over `args`.

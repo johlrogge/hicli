@@ -17,7 +17,7 @@ use std::rc::Rc;
 use hicli::bpaf::{construct, pure, Bpaf, Parser};
 use hicli::{
     app, cli, cli_test, command, commands, exit_code_for, group, App, Arg, ExternalCommand,
-    Failure, Outcome, Success,
+    Failure, Outcome, Stop, Success,
 };
 
 /// The shared context. It carries the globals-derived `home` plus a log, so a
@@ -296,7 +296,7 @@ fn external_is_listed_in_top_level_help() {
         .parse(cli! { --help })
         .err()
         .expect("--help short-circuits with a ParseFailure");
-    assert_eq!(exit_code_for(&e), 0);
+    assert_eq!(e.exit_code(), 0);
     let out = e.unwrap_stdout();
     for word in ["foo", "the foo plugin"] {
         assert!(out.contains(word), "help missing `{word}`:\n{out}");
@@ -324,7 +324,7 @@ fn external_help_does_not_execute_the_binary() {
         .parse(cli! { --help })
         .err()
         .expect("--help short-circuits with a ParseFailure");
-    assert_eq!(exit_code_for(&e), 0);
+    assert_eq!(e.exit_code(), 0);
     let (_g, invocation) = app_with_external().parse(cli! { foo a b }).expect("parses");
     assert_eq!(invocation.name(), "foo");
 }
@@ -394,7 +394,7 @@ fn top_level_help_lists_commands_with_help() {
         .parse(cli! { --help })
         .err()
         .expect("--help short-circuits with a ParseFailure");
-    assert_eq!(exit_code_for(&e), 0);
+    assert_eq!(e.exit_code(), 0);
     let out = e.unwrap_stdout();
     // `manage events` is the `#[group]` module's doc comment; `show demo
     // status` is the command's — neither is written twice anywhere.
@@ -409,7 +409,7 @@ fn group_help_lists_command_help() {
         .parse(cli! { event --help })
         .err()
         .expect("--help short-circuits with a ParseFailure");
-    assert_eq!(exit_code_for(&e), 0);
+    assert_eq!(e.exit_code(), 0);
     let out = e.unwrap_stdout();
     for word in ["create", "create an event", "list", "list events"] {
         assert!(out.contains(word), "group help missing `{word}`:\n{out}");
@@ -422,7 +422,7 @@ fn command_help_shows_description() {
         .parse(cli! { event create --help })
         .err()
         .expect("--help short-circuits with a ParseFailure");
-    assert_eq!(exit_code_for(&e), 0);
+    assert_eq!(e.exit_code(), 0);
     let out = e.unwrap_stdout();
     // The description is the heading of `event create --help` — this proves
     // `descr`, not just the parent's one-line `help`.
@@ -498,7 +498,7 @@ cli_test! {
     // L2: a missing positional is a usage error (exit 2) naming the arg.
     missing_name_usage: { event create x } => |r| {
         let e = r.err().expect("expected a parse failure");
-        assert_eq!(exit_code_for(&e), 2);
+        assert_eq!(e.exit_code(), 2);
         // `some("a name is required")` supplies the missing-arg message.
         assert!(e.unwrap_stderr().contains("a name is required"));
     },
@@ -506,36 +506,40 @@ cli_test! {
     // exit-code remap: --help is success (0).
     help_is_zero: { --help } => |r| {
         let e = r.err().expect("expected a parse failure");
-        assert_eq!(exit_code_for(&e), 0);
+        assert_eq!(e.exit_code(), 0);
     },
     group_help_is_zero: { event --help } => |r| {
         let e = r.err().expect("expected a parse failure");
-        assert_eq!(exit_code_for(&e), 0);
+        assert_eq!(e.exit_code(), 0);
     },
 
-    // suggestion golden matrix: stderr names the intended target.
-    // These cases route through `App::parse`, so they observe bpaf's own
-    // suggestions; hicli's gap-closer is unit-tested in `src/app.rs` and
-    // only on the run path (`App::run` / `App::run_with_args`).
+    // suggestion golden matrix: the error names the intended target —
+    // bpaf's own suggestion in its message, or hicli's in `suggestion()`
+    // (ADR-021). The message is asserted, not the rendered text, whose usage
+    // line names every option anyway.
     typo_top_level_command: { stauts } => |r| {
         let e = r.err().expect("expected a parse failure");
-        assert_eq!(exit_code_for(&e), 2);
-        assert!(e.unwrap_stderr().contains("status"));
+        assert_eq!(e.exit_code(), 2);
+        let Stop::Usage(e) = e else { panic!("a usage error") };
+        assert!(e.message().contains("status") || e.suggestion() == Some("status"));
     },
     typo_nested_command: { event creat x y } => |r| {
         let e = r.err().expect("expected a parse failure");
-        assert_eq!(exit_code_for(&e), 2);
-        assert!(e.unwrap_stderr().contains("create"));
+        assert_eq!(e.exit_code(), 2);
+        let Stop::Usage(e) = e else { panic!("a usage error") };
+        assert!(e.message().contains("create"));
     },
     typo_long_flag: { --hom x status } => |r| {
         let e = r.err().expect("expected a parse failure");
-        assert_eq!(exit_code_for(&e), 2);
-        assert!(e.unwrap_stderr().contains("home"));
+        assert_eq!(e.exit_code(), 2);
+        let Stop::Usage(e) = e else { panic!("a usage error") };
+        assert!(e.message().contains("home"));
     },
     short_long_confusion: { -home x status } => |r| {
         let e = r.err().expect("expected a parse failure");
-        assert_eq!(exit_code_for(&e), 2);
-        assert!(e.unwrap_stderr().contains("home"));
+        assert_eq!(e.exit_code(), 2);
+        let Stop::Usage(e) = e else { panic!("a usage error") };
+        assert!(e.message().contains("home"));
     },
 }
 

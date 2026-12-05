@@ -366,6 +366,8 @@ pi.local: output is now hdmi</code></pre>
           <figure class="screen screen--small">
 <pre><code><span class="t-p">$ playr playback set-output HDMI</span>
 Error: couldn't parse `HDMI`: `NAME`: a name uses only a-z, 0-9 and -
+
+Usage: playr playback set-output NAME
 <span class="t-p">$ echo $?</span>
 2</code></pre>
           </figure>
@@ -520,8 +522,12 @@ Available commands:
     list           List the collection's roots
 <span class="t-p">$ playr collection list --dry-run</span>
 Error: `--dry-run` is not expected in this context
+
+Usage: playr collection list
 <span class="t-p">$ playr collection --dry-run list</span>
-Error: `collection list` does not accept `[--dry-run] [--depth=N]`</code></pre>
+Error: `collection list` does not accept `[--dry-run] [--depth=N]`
+
+Usage: playr collection (COMMAND ... | [--dry-run] [--depth=N] COMMAND ...)</code></pre>
           </figure>
         </div>
       </div>
@@ -806,8 +812,12 @@ Examples:
 
 <span class="t-p">$ playr sort key</span>
 Error: couldn't parse `key`: `KEY`: expected `bpm`, `title` or `artist`
+
+Usage: playr sort [--descending] KEY
 <span class="t-p">$ playr sort bmp</span>
-Error: couldn't parse `bmp`: `KEY`: expected `bpm`, `title` or `artist`; did you mean `bpm`?</code></pre>
+Error: couldn't parse `bmp`: `KEY`: expected `bpm`, `title` or `artist`; did you mean `bpm`?
+
+Usage: playr sort [--descending] KEY</code></pre>
           </figure>
         </div>
       </div>
@@ -1078,8 +1088,12 @@ Available options:
 <span class="t-c"># …</span>
 <span class="t-p">$ PLAYR_NODE=pi.local:http playr ping</span>
 Error: couldn't parse: `--node` from `$PLAYR_NODE`: `http` is not a port number
+
+Usage: playr ping
 <span class="t-p">$ playr --node pi.local:http ping</span>
-Error: couldn't parse `pi.local:http`: `--node`: `http` is not a port number</code></pre>
+Error: couldn't parse `pi.local:http`: `--node`: `http` is not a port number
+
+Usage: playr ping</code></pre>
           </figure>
         </div>
       </div>
@@ -1183,7 +1197,7 @@ Error: couldn't parse `pi.local:http`: `--node`: `http` is not a port number</co
           </p>
           <ul class="checklist">
             <li><code>cli! { … }</code> turns the words you would type into an argv, and <code>cli_test!</code> writes one <code>#[test]</code> per line.</li>
-            <li><code>App::parse</code> returns the parsed globals and the selected command, or the error that would be printed.</li>
+            <li><code>App::parse</code> returns the parsed globals and the selected command, or a <code>Stop</code>: a <code>UsageError</code> (exit 2) or output such as <code>--help</code> (exit 0).</li>
             <li><code>App::run_with_args</code> runs everything and returns the exit code that <code>main</code> would.</li>
             <li><code>App::complete</code> returns what the shell would offer.</li>
             <li>Commands are ordinary functions, so you can call them directly.</li>
@@ -1195,7 +1209,7 @@ Error: couldn't parse `pi.local:http`: `--node`: `http` is not a port number</co
 <pre><code><span class="t-a">#[cfg(test)]</span>
 <span class="t-k">mod</span> tests {
     <span class="t-k">use</span> super::*;
-    <span class="t-k">use</span> hicli::{cli, cli_test, exit_code_for};
+    <span class="t-k">use</span> hicli::{cli, cli_test, Stop};
 
     cli_test! {
         app: app();
@@ -1205,9 +1219,10 @@ Error: couldn't parse `pi.local:http`: `--node`: `http` is not a port number</co
             assert_eq!(invocation.path(), [<span class="t-s">"playback"</span>, <span class="t-s">"stop"</span>]);
         },
         set_output_needs_a_name: { playback set-output } =&gt; |r| {
-            <span class="t-k">let</span> e = r.err().expect(<span class="t-s">"a usage error"</span>);
-            assert_eq!(exit_code_for(&amp;e), <span class="t-n">2</span>);
-            assert!(e.unwrap_stderr().contains(<span class="t-s">"NAME"</span>));
+            <span class="t-k">let</span> <span class="t-k">Err</span>(Stop::Usage(e)) = r <span class="t-k">else</span> { panic!(<span class="t-s">"a usage error"</span>) };
+            assert!(e.message().contains(<span class="t-s">"NAME"</span>));
+            assert_eq!(e.command(), [<span class="t-s">"playback"</span>, <span class="t-s">"set-output"</span>]);
+            assert_eq!(e.usage(), <span class="t-s">"Usage: playback set-output NAME"</span>);
         },
     }
 

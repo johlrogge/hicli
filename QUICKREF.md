@@ -332,6 +332,8 @@ fn main() {
 ```text
 $ playr sort bmp
 Error: couldn't parse `bmp`: `KEY`: expected `bpm`, `title` or `artist`; did you mean `bpm`?
+
+Usage: playr sort KEY
 ```
 
 clap: `#[derive(ValueEnum)]`.
@@ -444,13 +446,40 @@ Install with `playr generate-completions zsh > ~/.zfunc/_playr`. clap: `clap_com
 
 ## 10. Testing, in-process
 
-No subprocess, no golden files. `App::parse` returns `(globals, Invocation)` or the error
-that would be printed (`unwrap_stderr()`; `unwrap_stdout()` for `--help`).
-`exit_code_for(&e)` is 2 for usage and 0 for help. `cli!` turns typed words into an argv
-(whitespace separates words; `"My Event"` is one). `cli_test!` writes one `#[test]` a line.
+No subprocess, no golden files. `App::parse` returns `(globals, Invocation)` or a `Stop`:
+`Stop::Usage(UsageError)` for a usage error, `Stop::Output(..)` for `--help`, `--version` and
+completion (bpaf's own). `e.exit_code()` is 2 for usage and 0 for output; `unwrap_stderr()`
+is the error exactly as `run` prints it (minus `Error: `), `unwrap_stdout()` the help.
+`cli!` turns typed words into an argv (whitespace separates words; `"My Event"` is one).
+`cli_test!` writes one `#[test]` a line.
+
+A usage error prints bpaf's message, hicli's `did you mean` on a line of its own (only
+where bpaf suggested nothing, at the top level or in a group), a blank line, and the usage
+line of the command the parse reached:
+
+```text
+$ mdma queue r
+Error: expected `COMMAND ...`, got `r`. Pass `--help` for usage information
+did you mean `rm`?
+
+Usage: mdma queue COMMAND ...
+```
+
+Each part is a value too, so assert one fact at a time:
+
+| `UsageError::` | gives |
+|---|---|
+| `message()` | bpaf's sentence: `` expected `NAME`, pass `--help` for usage information `` |
+| `suggestion()` | hicli's `did you mean`: `Some("rm")`, `None` when bpaf suggested |
+| `command()` | the deepest command reached: `["playback", "set-output"]`, empty at the top |
+| `usage()` | its usage line: `"Usage: playr playback set-output NAME"` |
+| `hints()` | lines for a missing argument (empty for now) |
+| `into_bpaf()` / `as_bpaf()` | bpaf's `ParseFailure`, untouched |
+
+A command's `Failure::Usage` is printed the same way, with that command's usage line.
 
 ```rust
-# use hicli::{app, cli, cli_test, command, exit_code_for, App, Arg};
+# use hicli::{app, cli, cli_test, command, App, Arg, Stop};
 # use hicli::bpaf::pure;
 # struct Ctx;
 # /// An audio output device
@@ -467,9 +496,9 @@ fn app() -> App<(), Ctx> {
 cli_test! {
     app: app();
     needs_a_name: { set-output } => |r| {
-        let e = r.err().expect("a usage error");
-        assert_eq!(exit_code_for(&e), 2);
-        assert_eq!(e.unwrap_stderr(), "expected `NAME`, pass `--help` for usage information");
+        let Err(Stop::Usage(e)) = r else { panic!("a usage error") };
+        assert_eq!(e.message(), "expected `NAME`, pass `--help` for usage information");
+        assert_eq!(e.command(), ["set-output"]);
     },
 }
 
@@ -477,6 +506,13 @@ cli_test! {
 // By hand; `.bin_name("playr")` makes usage lines read as `run` prints them.
 let (_globals, invocation) = app().bin_name("playr").parse(cli! { set-output hdmi }).unwrap();
 assert_eq!(invocation.path(), ["set-output"]);
+
+let e = app().bin_name("playr").parse(cli! { set-output }).err().expect("a usage error");
+assert_eq!(e.exit_code(), 2);
+assert_eq!(
+    e.unwrap_stderr(),
+    "expected `NAME`, pass `--help` for usage information\n\nUsage: playr set-output NAME"
+);
 # }
 ```
 

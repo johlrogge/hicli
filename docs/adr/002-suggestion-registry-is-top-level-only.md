@@ -4,6 +4,14 @@
 
 Accepted (2026-09-11)
 
+**Scope and `App::parse` consequence superseded by
+[ADR-021](021-a-parse-stops-with-what-it-knows.md) (2026-12-05).** The top
+level keeps this ADR's argv pass; below it, a plain group without a default
+answers a typo of its own children from the trail the parse leaves, wherever
+bpaf said nothing. `App::parse` no longer returns bpaf's `ParseFailure`
+untouched: it returns a `Stop`, whose `UsageError` carries the suggestion as
+data. The distance rule (amended below) is unchanged.
+
 **Unaffected in substance by [ADR-004](004-function-first-verbs.md) (2026-09-16).**
 The scope rule — top-level command names only, applied to the command position
 only — is unchanged. What changed is where the registry comes from: `App`

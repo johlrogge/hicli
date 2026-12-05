@@ -1473,3 +1473,61 @@ fn r2_cs5_errors_are_unchanged_by_the_guard_and_the_recipe() {
         r#"Ok(Default { query: Some("fact-valus-for"), artist: None, added: None })"#
     );
 }
+
+// --- E-S1: the wording `src/bpaf_text.rs` reads (ADR-021 §5) ----------------
+//
+// `BpafMessage::has_suggestion` looks for "did you mean" in any case;
+// `BpafMessage::expects` reads a first line starting `expected ` that names an
+// item in backticks. These pin the sentences both rely on.
+
+/// `a | b` as a top level: two commands `get` and `list`.
+fn two_commands() -> OptionParser<&'static str> {
+    let get = pure("get").to_options().descr("get").command("get");
+    let list = pure("list").to_options().descr("list").command("list");
+    construct!([get, list]).to_options()
+}
+
+#[test]
+fn e_s1_a_misspelled_command_says_did_you_mean() {
+    assert_eq!(
+        show(two_commands(), &["gte"]),
+        "STDERR: no such command or positional: `gte`, did you mean `get`?"
+    );
+    // A word shorter than bpaf's threshold allows gets no suggestion: the gap
+    // hicli's own rule closes (#15).
+    assert_eq!(
+        show(two_commands(), &["g"]),
+        "STDERR: expected `COMMAND ...`, got `g`. Pass `--help` for usage information"
+    );
+}
+
+#[test]
+fn e_s1_a_missing_item_is_expected_in_backticks() {
+    let p = positional::<String>("HASH").to_options();
+    assert_eq!(
+        show(p, &[]),
+        "STDERR: expected `HASH`, pass `--help` for usage information"
+    );
+    let p = long("recent").argument::<u32>("N").to_options();
+    assert_eq!(
+        show(p, &[]),
+        "STDERR: expected `--recent=N`, pass `--help` for usage information"
+    );
+}
+
+#[test]
+fn e_s1_an_alternation_names_two_items_then_or_more() {
+    let hash = positional::<String>("HASH");
+    let recent = long("recent").argument::<String>("N");
+    assert_eq!(
+        show(construct!([hash, recent]).to_options(), &[]),
+        "STDERR: expected `HASH` or `--recent=N`, pass `--help` for usage information"
+    );
+    let a = long("a").argument::<String>("A");
+    let b = long("b").argument::<String>("B");
+    let c = long("c").argument::<String>("C");
+    assert_eq!(
+        show(construct!([a, b, c]).to_options(), &[]),
+        "STDERR: expected `--a=A`, `--b=B`, or more, pass `--help` for usage information"
+    );
+}

@@ -72,8 +72,10 @@ impl Success {
 ///
 /// - [`Failure::Usage`] — the invocation was malformed. Exit code `2`, matching
 ///   the code hicli remaps `bpaf`'s own parse errors to (see
-///   [`exit_code_for`](crate::exit_code_for)), so a usage error detected by the
-///   parser and one detected by a command are indistinguishable from outside.
+///   [`Stop::exit_code`](crate::Stop::exit_code)), and printed the same way:
+///   the message, a blank line, and the usage line of the command that
+///   returned it (ADR-021) — so a usage error detected by the parser and one
+///   detected by a command are indistinguishable from outside.
 /// - [`Failure::Runtime`] — the command ran and failed. Exit code `1`.
 ///
 /// There is no silent variant and no caller-chosen code: "exit with `n`,

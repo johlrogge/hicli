@@ -120,6 +120,7 @@ fn a_choice_parses_and_reports_inside_a_command() {
         .parse(cli! { sort bmp })
         .err()
         .expect("not a sort key")
+        .into_bpaf()
         .unwrap_stderr();
     assert_eq!(
         e,
@@ -130,6 +131,7 @@ fn a_choice_parses_and_reports_inside_a_command() {
         .parse(cli! { install --for powershell })
         .err()
         .expect("not a shell")
+        .into_bpaf()
         .unwrap_stderr();
     assert_eq!(
         e,

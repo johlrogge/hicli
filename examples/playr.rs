@@ -482,7 +482,16 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hicli::{cli, cli_test, exit_code_for};
+    use hicli::{cli, cli_test, Stop, UsageError};
+
+    /// The usage error in a parse result, asserting it is one.
+    fn usage_error<T>(r: Result<T, Stop>) -> UsageError {
+        match r {
+            Err(Stop::Usage(e)) => e,
+            Err(Stop::Output(o)) => panic!("not a usage error: {o:?}"),
+            Ok(_) => panic!("parsed"),
+        }
+    }
 
     cli_test! {
         app: app();
@@ -496,15 +505,16 @@ mod tests {
             assert_eq!(globals.0.map(|n| n.host).as_deref(), Some("pi.local"));
         },
         set_output_needs_a_name: { playback set-output } => |r| {
-            let e = r.err().expect("a usage error");
-            assert_eq!(exit_code_for(&e), 2);
-            assert!(e.unwrap_stderr().contains("NAME"));
+            let e = usage_error(r);
+            assert!(e.message().contains("NAME"));
+            // The error says what the command takes (#34).
+            assert_eq!(e.command(), ["playback", "set-output"]);
+            assert_eq!(e.usage(), "Usage: playback set-output NAME");
         },
         output_names_are_checked: { playback set-output HDMI } => |r| {
-            let e = r.err().expect("a usage error");
-            assert_eq!(exit_code_for(&e), 2);
+            let e = usage_error(r);
             assert_eq!(
-                e.unwrap_stderr(),
+                e.message(),
                 "couldn't parse `HDMI`: `NAME`: a name uses only a-z, 0-9 and -"
             );
         },
@@ -512,24 +522,38 @@ mod tests {
             assert!(r.is_ok(), "--added=-7 parses");
         },
         added_rejects_a_separate_negative_word: { search --added -7 } => |r| {
-            let e = r.err().expect("a usage error");
-            assert_eq!(exit_code_for(&e), 2);
-            assert!(e.unwrap_stderr().contains("try `--added=-7`"));
+            let e = usage_error(r);
+            assert!(e.message().contains("try `--added=-7`"));
         },
         added_names_itself_in_errors: { search --added=-x } => |r| {
-            let e = r.err().expect("a usage error");
+            let e = usage_error(r);
             assert_eq!(
-                e.unwrap_stderr(),
+                e.message(),
                 "couldn't parse `-x`: `--added`: not a number of days back, such as -7"
             );
         },
         node_names_itself_in_errors: { --node "pi.local:http" ping } => |r| {
-            let e = r.err().expect("a usage error");
+            let e = usage_error(r);
             assert_eq!(
-                e.unwrap_stderr(),
+                e.message(),
                 "couldn't parse `pi.local:http`: `--node`: `http` is not a port number"
             );
         },
+    }
+
+    /// `args`' usage error as `playr` prints it, minus `Error: ` and colour.
+    fn printed_error(args: &[&str]) -> String {
+        usage_error(app().bin_name("playr").parse(args.iter().copied())).to_string()
+    }
+
+    #[test]
+    fn a_missing_name_shows_the_usage_line_as_in_the_readme() {
+        assert_eq!(
+            printed_error(&["playback", "set-output"]),
+            "expected `NAME`, pass `--help` for usage information\n\
+             \n\
+             Usage: playr playback set-output NAME"
+        );
     }
 
     #[test]
@@ -679,22 +703,14 @@ Available commands:
     list           List the collection's roots
 "
         );
-        let error = |args: &[&str]| {
-            let e = app()
-                .bin_name("playr")
-                .parse(args.iter().copied())
-                .err()
-                .expect("a usage error");
-            assert_eq!(exit_code_for(&e), 2);
-            e.unwrap_stderr()
-        };
         assert_eq!(
-            error(&["collection", "list", "--dry-run"]),
-            "`--dry-run` is not expected in this context"
+            printed_error(&["collection", "list", "--dry-run"]),
+            "`--dry-run` is not expected in this context\n\nUsage: playr collection list"
         );
         assert_eq!(
-            error(&["collection", "--dry-run", "list"]),
-            "`collection list` does not accept `[--dry-run] [--depth=N]`"
+            printed_error(&["collection", "--dry-run", "list"]),
+            "`collection list` does not accept `[--dry-run] [--depth=N]`\n\n\
+             Usage: playr collection (COMMAND ... | [--dry-run] [--depth=N] COMMAND ...)"
         );
     }
 
@@ -724,15 +740,10 @@ Available commands:
 
     #[test]
     fn a_source_without_a_command_matches_the_readme() {
-        let e = app()
-            .bin_name("playr")
-            .parse(["source", "bandcamp"])
-            .err()
-            .expect("a usage error");
-        assert_eq!(exit_code_for(&e), 2);
         assert_eq!(
-            e.unwrap_stderr(),
-            "expected a command after `bandcamp`: `check-updates`"
+            printed_error(&["source", "bandcamp"]),
+            "expected a command after `bandcamp`: `check-updates`\n\n\
+             Usage: playr source (COMMAND ... | SOURCE COMMAND ...)"
         );
     }
 
@@ -768,15 +779,14 @@ Examples:
             ["--descending", "bpm", "title", "artist"]
         );
         assert_eq!(app().complete(cli! { sort t }), ["title"]);
-        let e = app().parse(cli! { sort key }).err().expect("a usage error");
-        assert_eq!(exit_code_for(&e), 2);
+        let e = usage_error(app().parse(cli! { sort key }));
         assert_eq!(
-            e.unwrap_stderr(),
+            e.message(),
             "couldn't parse `key`: `KEY`: expected `bpm`, `title` or `artist`"
         );
-        let e = app().parse(cli! { sort bmp }).err().expect("a usage error");
+        let e = usage_error(app().parse(cli! { sort bmp }));
         assert_eq!(
-            e.unwrap_stderr(),
+            e.message(),
             "couldn't parse `bmp`: `KEY`: expected `bpm`, `title` or `artist`; did you mean `bpm`?"
         );
     }
