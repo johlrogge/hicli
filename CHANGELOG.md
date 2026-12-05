@@ -69,6 +69,31 @@ Before 1.0, a minor version may carry breaking changes; they are listed under
   is silent on a short word (#15). An alias or hidden name typed exactly gets none,
   and only listed names are ever suggested. It now reaches `App::parse` too, as
   `UsageError::suggestion()`.
+- `#[arg(missing = "…")]`, a spelling key on a spelled `#[derive(Arg)]`
+  (positional, `long` or `short`): a line printed after bpaf's "expected …" when
+  that argument is missing, before the usage line (#35, ADR-021 §4). It works in
+  an alternation — each branch bpaf names gets its line — because the App adds it
+  after the parse instead of a bpaf `fallback_with`, which hid the other
+  branches. A string literal; a compile error on a switch, an `Option`/`Vec`
+  inside, a composed struct or a bpaf-mode type. Each hint is also a value,
+  `UsageError::hints()`:
+
+  ```text
+  Error: expected `HASH` or `--recent=N`, pass `--help` for usage information
+  `-` reads hashes from stdin, e.g. piped from `mdma search`
+  give how many plays to show
+
+  Usage: mdma plays (HASH | --recent=N)
+  ```
+
+  The hint belongs to the App: a type's parser run on its own shows bpaf's message
+  only.
+  - **mdma-cli:** `HashInput`'s hand-written `Arg`/`ArgHelp` impls and its second,
+    alternative parser become `#[derive(Arg)] #[arg(positional = "HASH|-",
+    missing = "…")]` on the type, with its existing `FromStr`; `plays` uses
+    `<HashInput as Arg>::parser()` inside its `construct!([..])`. The type-level
+    "missing hash" test (`a_missing_hash_says_how_to_read_stdin`) moves to an
+    app-level test on `App::parse`, asserting `e.hints()` or the rendered text.
 
 ### Documentation
 

@@ -1067,9 +1067,9 @@ pub mod quick_reference {}
 pub mod __private {
     //! Named by `#[derive(Arg)]`'s spelled expansion only; not API.
     pub use crate::private::{
-        choice, choice_option, env, long_usage, named, named_option, no_candidates, source,
-        switch_usage, FieldFromOs, FieldFromStr, FromStrOf, IsChoice, NotChoice, OsWordError,
-        Probe, SelfFromOs, SelfFromStr, Source,
+        choice, choice_option, env, long_usage, missing, named, named_option, no_candidates,
+        source, switch_usage, FieldFromOs, FieldFromStr, FromStrOf, IsChoice, NotChoice,
+        OsWordError, Probe, SelfFromOs, SelfFromStr, Source,
     };
 }
 mod private;

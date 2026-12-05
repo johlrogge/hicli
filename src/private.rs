@@ -45,6 +45,7 @@
 //! [`SelfFromOs`] / [`FieldFromOs`] are the same pair for a path value read
 //! by bpaf as a `PathBuf` / `OsString`.
 
+use std::cell::RefCell;
 use std::ffi::OsStr;
 use std::fmt::{self, Display};
 use std::marker::PhantomData;
@@ -360,6 +361,49 @@ pub fn env(named: NamedArg, var: &'static str) -> NamedArg {
     }
 }
 
+thread_local! {
+    /// The `missing` hints of every parser evaluated since the last
+    /// [`clear_hints`], as `(item, hint)` pairs in recording order, without
+    /// duplicates (ADR-021 §4).
+    static HINTS: RefCell<Vec<(&'static str, &'static str)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A spelled type's `missing = "…"` (ADR-021 §4): `p`, recording
+/// `(item, hint)` whenever bpaf evaluates it.
+///
+/// The hint is never a bpaf fallback — a fallback hides the other branches
+/// of an alternation. The App reads what was recorded after the parse
+/// ([`take_hints`]) and keeps a hint when bpaf's "expected …" sentence names
+/// its `item`. In an alternation bpaf evaluates every branch, so each
+/// branch's marker runs. A parser run outside an App records into a list no
+/// one reads: the hint belongs to the App.
+pub fn missing<T, P: Parser<T>>(p: P, item: &'static str, hint: &'static str) -> impl Parser<T> {
+    let mark = bpaf::pure(()).map(move |()| record(item, hint));
+    let value = p;
+    bpaf::construct!(mark, value).map(|((), v)| v)
+}
+
+/// Record `(item, hint)`, once.
+fn record(item: &'static str, hint: &'static str) {
+    HINTS.with(|h| {
+        let mut h = h.borrow_mut();
+        if !h.contains(&(item, hint)) {
+            h.push((item, hint));
+        }
+    });
+}
+
+/// Forget every recorded hint: called before a parse, so what
+/// [`take_hints`] returns after it is that parse's alone.
+pub(crate) fn clear_hints() {
+    HINTS.with(|h| h.borrow_mut().clear());
+}
+
+/// The hints recorded since [`clear_hints`], in recording order, leaving none.
+pub(crate) fn take_hints() -> Vec<(&'static str, &'static str)> {
+    HINTS.with(|h| std::mem::take(&mut *h.borrow_mut()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -587,5 +631,36 @@ mod tests {
         .run_inner(&["zsh"][..])
         .expect("a shell");
         assert_eq!(ok, Shell::Zsh);
+    }
+
+    #[test]
+    fn missing_records_its_hint_once_whenever_it_is_evaluated() {
+        clear_hints();
+        let p = || missing(bpaf::positional::<String>("HASH"), "HASH", "give a hash");
+        // Absent: recorded, and bpaf's own message is untouched.
+        let e = p()
+            .to_options()
+            .run_inner(&[] as &[&str])
+            .expect_err("missing")
+            .unwrap_stderr();
+        assert_eq!(e, "expected `HASH`, pass `--help` for usage information");
+        // Present: recorded too — the App filters by bpaf's message.
+        let v = p().to_options().run_inner(&["x"][..]).expect("parses");
+        assert_eq!(v, "x");
+        assert_eq!(take_hints(), [("HASH", "give a hash")]);
+        assert!(take_hints().is_empty());
+    }
+
+    #[test]
+    fn clear_hints_forgets_what_was_recorded() {
+        record("A", "a");
+        record("B", "b");
+        record("A", "a");
+        clear_hints();
+        assert!(take_hints().is_empty());
+        record("B", "b");
+        record("A", "a");
+        record("B", "b");
+        assert_eq!(take_hints(), [("B", "b"), ("A", "a")]);
     }
 }

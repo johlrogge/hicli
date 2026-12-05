@@ -114,7 +114,12 @@ Run `just ci` before considering any change done.
   (`command()` and `usage()`, the deepest command the parse reached and its
   usage line, recorded on a trail while bpaf parses; `suggestion()`, hicli's
   `did you mean` at the top level and in every plain group without a default,
-  only where bpaf said nothing; `hints()`); its `Display` is exactly what `run`
+  only where bpaf said nothing; `hints()`, the `missing = "…"` text of each
+  spelled argument bpaf's "expected …" names — a spelling key, a string
+  literal, recorded in a thread-local while the parser is evaluated and kept
+  by the App after the parse, never a bpaf fallback, so it works in an
+  alternation; refused on a switch, an optional shape and a composed or
+  bpaf-mode type); its `Display` is exactly what `run`
   prints — the message, the hints, the suggestion, a blank line, the usage line
   — and a command's `Failure::Usage` is printed the same way with its own usage
   line. bpaf's prose is read in one file, `src/bpaf_text.rs`, pinned by
@@ -134,7 +139,8 @@ Run `just ci` before considering any change done.
   consumer code it improves.
   Deferred until that analysis justifies them: nested `args`
   groups, a default in a curried group or at the top level, spelling keys
-  beyond ADR-016's five and ADR-019's `env` (`fallback`/`default`, `some`, …),
+  beyond ADR-016's five, ADR-019's `env` and ADR-021's `missing`
+  (`fallback`/`default`, `some`, …),
   tuple-struct composition, `Vec<T>` of an argument type, an override for a
   composite's heading, `Option` for a curried parameter or a group's `args`,
   `#[arg(parser = …)]`, completion masks, globals-aware completion, a const

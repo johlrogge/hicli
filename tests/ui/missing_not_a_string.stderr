@@ -1,0 +1,5 @@
+error: `missing` is the hint's text: a string literal
+ --> tests/ui/missing_not_a_string.rs:9:38
+  |
+9 | #[arg(positional = "HASH", missing = HINT)]
+  |                                      ^^^^

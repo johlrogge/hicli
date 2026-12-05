@@ -215,6 +215,7 @@ type's doc comment's first paragraph is its help row in every command that takes
 | `long = "name"`, `short = 'c'` | an option, alone or together. Bare `long` is `--sort-by` |
 | `metavar = "N"` | the option's value name. Required, except for a `bool` switch |
 | `env = "VAR"` | environment fallback, shown in help; an exported empty variable is unset. Options with a value only |
+| `missing = "hint"` | a line after bpaf's "expected …" when this argument is missing, alternatives included (section 10). A string literal; required arguments only |
 | `complete = f` / `files` / `dirs` | completion (section 9) |
 
 What is inside decides the rest: `T(Option<V>)` is optional, `T(Vec<V>)` repeats
@@ -455,9 +456,9 @@ is the error exactly as `run` prints it (minus `Error: `), `unwrap_stdout()` the
 `cli!` turns typed words into an argv (whitespace separates words; `"My Event"` is one).
 `cli_test!` writes one `#[test]` a line.
 
-A usage error prints bpaf's message, hicli's `did you mean` on a line of its own (only
-where bpaf suggested nothing, at the top level or in a group), a blank line, and the usage
-line of the command the parse reached:
+A usage error prints bpaf's message, one line per `missing` hint, hicli's `did you mean`
+on a line of its own (only where bpaf suggested nothing, at the top level or in a group), a
+blank line, and the usage line of the command the parse reached:
 
 ```text
 $ mdma queue r
@@ -475,10 +476,62 @@ Each part is a value too, so assert one fact at a time:
 | `suggestion()` | hicli's `did you mean`: `Some("rm")`, `None` when bpaf suggested |
 | `command()` | the deepest command reached: `["playback", "set-output"]`, empty at the top |
 | `usage()` | its usage line: `"Usage: playr playback set-output NAME"` |
-| `hints()` | lines for a missing argument (empty for now) |
+| `hints()` | the `missing = ".."` lines of the arguments bpaf expected |
 | `into_bpaf()` / `as_bpaf()` | bpaf's `ParseFailure`, untouched |
 
 A command's `Failure::Usage` is printed the same way, with that command's usage line.
+
+`missing = ".."` says what to do when a required spelled argument is absent. The App adds
+it after the parse, so in an alternation every branch bpaf names gets its line, and the
+type's parser run on its own shows bpaf's message only:
+
+```rust
+# use hicli::{app, cli, command, App, Arg, Stop};
+# use hicli::bpaf::{construct, pure, Parser};
+# struct Ctx;
+/// A content hash, or `-` for stdin
+#[derive(Debug, Clone, Arg)]
+#[arg(positional = "HASH", missing = "`-` reads hashes from stdin")]
+pub struct Hash(pub String);
+
+/// How many recent plays
+#[derive(Debug, Clone, Arg)]
+#[arg(long = "recent", metavar = "N", missing = "give how many plays to show")]
+pub struct Recent(pub u32);
+
+/// Which plays: a hash, or the most recent
+#[derive(Debug, Clone)]
+pub enum Which { Hash(Hash), Recent(Recent) }
+impl Arg for Which {
+    fn parser() -> impl Parser<Self> {
+        let hash = <Hash as Arg>::parser().map(Which::Hash);
+        let recent = <Recent as Arg>::parser().map(Which::Recent);
+        construct!([hash, recent])
+    }
+}
+
+/// show plays
+#[command]
+fn plays(which: Which, ctx: &Ctx) {}
+
+# fn main() {
+let app: App<(), Ctx> = app! { globals: pure(()), commands: [plays] };
+let Err(Stop::Usage(e)) = app.bin_name("mdma").parse(cli! { plays }) else { panic!() };
+assert_eq!(e.hints(), ["`-` reads hashes from stdin", "give how many plays to show"]);
+assert_eq!(
+    e.to_string(),
+    "expected `HASH` or `--recent=N`, pass `--help` for usage information\n\
+     `-` reads hashes from stdin\n\
+     give how many plays to show\n\
+     \n\
+     Usage: mdma plays (HASH | --recent=N)"
+);
+# }
+```
+
+- The hint matches bpaf's item: `HASH`, `--recent=N`; a metavar that is not all capitals
+  is bpaf's `<meta>`. bpaf names at most two alternatives, so a third's hint is not shown.
+- Refused at compile time on a switch, an `Option`/`Vec` inside, and a composed struct.
 
 ```rust
 # use hicli::{app, cli, cli_test, command, App, Arg, Stop};
