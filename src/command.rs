@@ -18,6 +18,7 @@
 //! mounted by its group, at the group's own path.
 
 use crate::arg::Candidate;
+use crate::bpaf_text::{has_positional, usage_fragment};
 use crate::external::ExternalCommand;
 use crate::invocation::Invocation;
 use crate::outcome::IntoOutcome;
@@ -71,16 +72,20 @@ pub(crate) struct Mount {
     /// is one to show, then the path with the metavar of every curried value
     /// on the way down (`playr source SOURCE-NAME sync`, ADR-013).
     shown: Vec<String>,
+    /// How far a parse of the tree being mounted got: shared by every mount
+    /// point of one tree (ADR-021 §2).
+    trail: Trail,
 }
 
 impl Mount {
     /// The root mount: no path yet, one level above the top-level commands.
     /// `bin` is the binary's name, shown first in every usage line — display
-    /// only, never part of [`Invocation::path`].
+    /// only, never part of [`Invocation::path`]. Starts a fresh [`Trail`].
     pub(crate) fn root(bin: Option<&str>) -> Mount {
         Mount {
             path: Vec::new(),
             shown: bin.into_iter().map(str::to_string).collect(),
+            trail: Trail::default(),
         }
     }
 
@@ -90,7 +95,11 @@ impl Mount {
         path.push(name);
         let mut shown = self.shown.clone();
         shown.push(name.to_string());
-        Mount { path, shown }
+        Mount {
+            path,
+            shown,
+            trail: self.trail.clone(),
+        }
     }
 
     /// The mount point of a curried group's bound commands: the same path,
@@ -101,7 +110,13 @@ impl Mount {
         Mount {
             path: self.path.clone(),
             shown,
+            trail: self.trail.clone(),
         }
+    }
+
+    /// The trail every node mounted from here records itself on.
+    pub(crate) fn trail(&self) -> Trail {
+        self.trail.clone()
     }
 
     /// Where this is, for a panic message.
@@ -111,6 +126,90 @@ impl Mount {
             path => format!("in hicli::group `{}`", path.join(" ")),
         }
     }
+}
+
+/// How far a parse got: the deepest command node whose word matched
+/// (ADR-021 §2).
+///
+/// Every mounted node records itself through a hidden `pure` marker at the
+/// front of its inner parser, which `bpaf` runs only once the node's word has
+/// matched — so the trail is recorded while `bpaf` parses, and argv is never
+/// re-scanned. A usage error is then explained from the deepest node: its
+/// path, its usage line and, for a plain group, the word after its name.
+#[derive(Clone, Default)]
+pub(crate) struct Trail(Rc<RefCell<Option<Rc<Reached>>>>);
+
+impl Trail {
+    /// Record that the parse reached `node`. The deepest node is kept; at the
+    /// same depth the later one wins.
+    pub(crate) fn reach(&self, node: &Rc<Reached>) {
+        let mut deepest = self.0.borrow_mut();
+        if deepest.as_ref().is_none_or(|d| node.depth >= d.depth) {
+            *deepest = Some(node.clone());
+        }
+    }
+
+    /// The deepest node reached so far, if any.
+    pub(crate) fn deepest(&self) -> Option<Rc<Reached>> {
+        self.0.borrow().clone()
+    }
+
+    /// Forget every node reached: the next parse starts from nothing.
+    pub(crate) fn clear(&self) {
+        *self.0.borrow_mut() = None;
+    }
+}
+
+/// One node a parse reached, as a usage error reports it.
+pub(crate) struct Reached {
+    /// How many command words deep the node is: its path's length.
+    depth: usize,
+    /// The node's path, what [`Invocation::path`] reports.
+    pub(crate) path: Vec<&'static str>,
+    /// The node's usage line, captured when its parser is built.
+    pub(crate) usage: Rc<RefCell<Doc>>,
+    /// For a plain group without a default: what its children answer to, and
+    /// the word typed after its name (#15).
+    pub(crate) scope: Option<Scope>,
+}
+
+/// A plain group's children and the word typed where one of them goes: what
+/// hicli's `did you mean` reads below the top level (#15, ADR-021 §3).
+pub(crate) struct Scope {
+    /// Every spelling of every child — names and aliases, hidden or not.
+    known: Vec<&'static str>,
+    /// The canonical names of the listed children: the only suggestions.
+    listed: Vec<&'static str>,
+    /// The words after the group's name, as [`peek`] last saw them.
+    front: Rc<RefCell<Front>>,
+}
+
+impl Scope {
+    /// A listed child near the word typed after the group's name, if that
+    /// word is no child's spelling.
+    pub(crate) fn typo(&self) -> Option<&'static str> {
+        scope_typo(
+            self.front.borrow().word.as_deref(),
+            &self.known,
+            &self.listed,
+        )
+    }
+}
+
+/// hicli's suggestion for the `word` typed where a group's child goes: `None`
+/// for no word, a dashed one, or any `known` spelling (an alias or a hidden
+/// name typed exactly); otherwise the [`closest`](crate::app::closest) of the
+/// `listed` names.
+fn scope_typo(
+    word: Option<&str>,
+    known: &[&'static str],
+    listed: &[&'static str],
+) -> Option<&'static str> {
+    let word = word.filter(|w| !w.starts_with('-'))?;
+    if known.contains(&word) {
+        return None;
+    }
+    crate::app::closest(word, listed.iter().copied())
 }
 
 /// One node of the command tree: a leaf, a group of commands, a curried
@@ -390,7 +489,7 @@ fn mount_curried<T: 'static, O: 'static, P: Parser<T> + 'static>(
     // A `T` without a positional is the group's options, not a value
     // (ADR-020): its commands are listed as taking them, and a missing
     // command is blamed on the group, never on an option.
-    let options_only = !crate::help::has_positional(&metavar);
+    let options_only = !has_positional(&metavar);
     let front = Rc::new(RefCell::new(Front::default()));
     let guard = peek(front.clone(), reserved.clone());
     let t = arg().complete(offer_siblings(front.clone(), names));
@@ -527,17 +626,6 @@ fn sibling_typo(front: &Front, names: &[&str]) -> Option<String> {
     Some(format!(
         "no such command or positional: `{word}`, did you mean `{near}`?"
     ))
-}
-
-/// What `p`'s usage line shows for its own items — `SOURCE-NAME` — read
-/// without running it, on one line however long (spike H-S2).
-fn usage_fragment<T: 'static>(p: impl Parser<T> + 'static) -> String {
-    let seen = RefCell::new(String::new());
-    let _ = p.to_options().with_usage(|d| {
-        *seen.borrow_mut() = format!("{d:10000}");
-        d
-    });
-    seen.into_inner()
 }
 
 /// The front of a node's remaining words, as [`peek`] last saw it.
@@ -856,9 +944,23 @@ impl<O: 'static> Node<O> {
             kind,
         } = self;
         let at = parent.child(name);
+        let mut scope = None;
         let (inner, default): (Boxed<O>, Option<DefaultHelp>) = match kind {
             Kind::Leaf(build) | Kind::Curried(build) => (build(&at), None),
             Kind::Group(children) => {
+                // A plain group without a default answers a typo of a child
+                // (#15). With a default, the word may be the default's (ADR-011).
+                if !children.iter().any(Node::is_default) {
+                    scope = Some(Scope {
+                        known: children.iter().flat_map(Node::spellings).collect(),
+                        listed: children
+                            .iter()
+                            .filter(|c| c.is_listed())
+                            .map(Node::name)
+                            .collect(),
+                        front: Rc::new(RefCell::new(Front::default())),
+                    });
+                }
                 let folded = alternative(children, &at).unwrap_or_else(|| {
                     panic!("hicli::group `{name}` has no commands; add at least one child")
                 });
@@ -868,6 +970,24 @@ impl<O: 'static> Node<O> {
                 "a default command cannot be mounted on its own: `{name}` {}",
                 parent.place()
             ),
+        };
+        // The trail's marker (ADR-021 §2): `bpaf` runs a command's inner
+        // parser only once its word matched, so this records the node then.
+        // It consumes nothing and its meta is `Skip`: usage and help are
+        // unchanged. A plain group also records the word after its name.
+        let look = scope.as_ref().map(|s| peek(s.front.clone(), Vec::new()));
+        let reached = Rc::new(Reached {
+            depth: at.path.len(),
+            path: at.path.clone(),
+            usage: Rc::new(RefCell::new(Doc::default())),
+            scope,
+        });
+        let usage_cell = reached.usage.clone();
+        let trail = at.trail();
+        let mark = bpaf::pure(()).map(move |()| trail.reach(&reached));
+        let inner: Boxed<O> = match look {
+            Some(look) => construct!(mark, look, inner).map(|((), (), o)| o).boxed(),
+            None => construct!(mark, inner).map(|((), o)| o).boxed(),
         };
         // `with_usage` asks the parser for its metadata on the spot, which is
         // what runs a default's probe (`mount_default`) and sets `has_items`.
@@ -888,7 +1008,14 @@ impl<O: 'static> Node<O> {
         // Last: hicli spells every usage line itself (ADR-013) — bpaf's own
         // names no binary, drops curried values from the path (spike H-S1),
         // and ends in a space when the command has no arguments.
-        opts = opts.with_usage(crate::help::usage_line(at.shown.clone(), bare.is_some()));
+        // `bpaf` calls the closure on the spot, so the line a usage error
+        // shows is captured here, once (ADR-021 §2).
+        let line = crate::help::usage_line(at.shown.clone(), bare.is_some());
+        opts = opts.with_usage(move |d| {
+            let usage = line(d);
+            *usage_cell.borrow_mut() = usage.clone();
+            usage
+        });
         // Always `long`, never `short`: an alias is a whole word, and `long`
         // is the spelling `bpaf` matches a one-character command by too.
         let mut cmd = opts.command(name).help(help.as_str());
@@ -1312,6 +1439,104 @@ mod tests {
             missing_command(&front(None, None), "SOURCE-NAME", &["sync"]),
             "expected a command after `SOURCE-NAME`: `sync`"
         );
+    }
+
+    fn reached(depth: usize, path: Vec<&'static str>) -> Rc<Reached> {
+        Rc::new(Reached {
+            depth,
+            path,
+            usage: Rc::new(RefCell::new(Doc::default())),
+            scope: None,
+        })
+    }
+
+    #[test]
+    fn the_trail_keeps_the_deepest_node_and_the_later_of_a_tie() {
+        let trail = Trail::default();
+        assert!(trail.deepest().is_none());
+        trail.reach(&reached(1, vec!["queue"]));
+        trail.reach(&reached(2, vec!["queue", "rm"]));
+        trail.reach(&reached(1, vec!["play"]));
+        assert_eq!(trail.deepest().expect("reached").path, ["queue", "rm"]);
+        trail.reach(&reached(2, vec!["queue", "add"]));
+        assert_eq!(trail.deepest().expect("reached").path, ["queue", "add"]);
+        trail.clear();
+        assert!(trail.deepest().is_none());
+    }
+
+    /// `bpaf` calls `with_usage`'s closure on the spot — what lets a node
+    /// capture its usage line when it is mounted (ADR-021 §2).
+    #[test]
+    fn with_usage_runs_its_closure_immediately() {
+        let seen = Rc::new(Cell::new(false));
+        let flag = seen.clone();
+        let _ = pure(()).to_options().with_usage(move |d| {
+            flag.set(true);
+            d
+        });
+        assert!(seen.get());
+    }
+
+    #[test]
+    fn a_parse_records_the_deepest_node_and_its_usage_line() {
+        let rm = command(
+            "rm",
+            "remove a track",
+            bpaf::positional::<String>("HASH"),
+            |_, _: &()| {},
+        );
+        let queue = group("queue", "the queue", vec![rm]);
+        let root = Mount::root(Some("mdma"));
+        let parser = queue.mount(&root).to_options();
+        // Nothing is reached until something is parsed.
+        assert!(root.trail().deepest().is_none());
+        let _ = parser
+            .run_inner(&["queue", "rm"][..])
+            .err()
+            .expect("no HASH");
+        let deepest = root.trail().deepest().expect("reached");
+        assert_eq!(deepest.path, ["queue", "rm"]);
+        assert_eq!(
+            deepest.usage.borrow().monochrome(true),
+            "Usage: mdma queue rm HASH"
+        );
+        assert!(deepest.scope.is_none(), "a leaf has no scope");
+    }
+
+    #[test]
+    fn a_plain_group_records_the_word_after_its_name() {
+        let c = group(
+            "queue",
+            "the queue",
+            vec![
+                command("add", "add", pure(()), |(), _: &()| {}),
+                command("rm", "rm", pure(()), |(), _: &()| {}).alias("del"),
+            ],
+        );
+        let root = Mount::root(None);
+        let parser = c.mount(&root).to_options();
+        let _ = parser.run_inner(&["queue", "r"][..]).err().expect("no `r`");
+        let deepest = root.trail().deepest().expect("reached");
+        assert_eq!(deepest.path, ["queue"]);
+        let scope = deepest.scope.as_ref().expect("a plain group has a scope");
+        assert_eq!(scope.typo(), Some("rm"));
+    }
+
+    #[test]
+    fn scope_typo_answers_only_an_unknown_word() {
+        let known = ["add", "rm", "del", "wipe"];
+        let listed = ["add", "rm"];
+        assert_eq!(scope_typo(Some("r"), &known, &listed), Some("rm"));
+        assert_eq!(scope_typo(Some("ad"), &known, &listed), Some("add"));
+        // An exact spelling — an alias, a hidden name — is no typo.
+        assert_eq!(scope_typo(Some("del"), &known, &listed), None);
+        assert_eq!(scope_typo(Some("wipe"), &known, &listed), None);
+        // A hidden name is never suggested.
+        assert_eq!(scope_typo(Some("wipf"), &known, &listed), None);
+        // No word, or a dashed one: nothing to answer.
+        assert_eq!(scope_typo(None, &known, &listed), None);
+        assert_eq!(scope_typo(Some("-r"), &known, &listed), None);
+        assert_eq!(scope_typo(Some("zzzzzz"), &known, &listed), None);
     }
 
     #[test]

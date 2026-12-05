@@ -1,11 +1,16 @@
 //! The composition builder: [`App`] and exit-code handling.
 
-use crate::command::{alternative, Command, IntoCommand, Mount};
+use crate::bpaf_text::BpafMessage;
+use crate::command::{alternative, Command, IntoCommand, Mount, Trail};
 use crate::help::{self, usage_line};
 use crate::invocation::Invocation;
 use crate::outcome::{Failure, Success};
+use crate::stop::{Stop, UsageError};
+use bpaf::doc::Doc;
 use bpaf::{construct, OptionParser, ParseFailure, Parser};
+use std::cell::RefCell;
 use std::process::ExitCode;
+use std::rc::Rc;
 
 /// The composition builder.
 ///
@@ -63,7 +68,7 @@ impl<G: 'static, Ctx: 'static> App<G, Ctx> {
     /// version flag instead of failing, so don't declare one.
     ///
     /// ```
-    /// # use hicli::{App, cli, exit_code_for};
+    /// # use hicli::{App, cli};
     /// # use hicli::bpaf::pure;
     /// # fn app() -> App<(), ()> {
     /// #     App::new(pure(()))
@@ -72,7 +77,7 @@ impl<G: 'static, Ctx: 'static> App<G, Ctx> {
     /// # }
     /// // usually `.version(env!("CARGO_PKG_VERSION"))`
     /// let e = app().parse(cli! { --version }).err().expect("--version short-circuits");
-    /// assert_eq!(exit_code_for(&e), 0);
+    /// assert_eq!(e.exit_code(), 0);
     /// assert_eq!(e.unwrap_stdout(), "Version: 1.2.3\n");
     /// assert_eq!(app().run_with_args(cli! { -V }, |()| Ok(())), 0);
     /// ```
@@ -122,24 +127,23 @@ impl<G: 'static, Ctx: 'static> App<G, Ctx> {
         self
     }
 
-    /// Fold the tree: the **top-level** command registry (for the suggestion
-    /// gap-closer) and the parser.
+    /// Fold the tree: what explains a usage error ([`Explainer`]) and the
+    /// parser.
     ///
-    /// The registry is *derived* here rather than accumulated at
-    /// registration, so there is one list and no way for it to disagree with
-    /// the tree. Deliberately top-level only (see ADR
-    /// "suggestion-registry-is-top-level-only"): nested command names live in
-    /// their own subtree and are covered by `bpaf`'s own suggestions, which
-    /// know which subtree the user is actually in. Help and completion are
-    /// rendered by `bpaf` from each command's own `(name, help)` pair, not from
-    /// this list.
+    /// The **top-level** registry is *derived* here rather than accumulated
+    /// at registration, so there is one list and no way for it to disagree
+    /// with the tree. Below the top level each plain group carries its own
+    /// children's names on the [`Trail`] (ADR-021 §3), so a suggestion is
+    /// always drawn from the subtree the parse actually reached. Help and
+    /// completion are rendered by `bpaf` from each command's own
+    /// `(name, help)` pair, not from these lists.
     ///
     /// # Panics
     ///
     /// Panics if no command was registered, if a registered group is empty,
     /// if two siblings share a name or alias, or if a top-level command is a
     /// [default](crate::Node::by_default).
-    fn fold(self) -> (Registry, OptionParser<(G, Invocation<Ctx>)>) {
+    fn fold(self) -> (Explainer, OptionParser<(G, Invocation<Ctx>)>) {
         let App {
             globals,
             commands,
@@ -164,14 +168,23 @@ impl<G: 'static, Ctx: 'static> App<G, Ctx> {
         };
         // A top-level default panicked above, so the fold has no default's
         // help to place.
-        let tree = alternative(commands, &Mount::root(bin_name.as_deref()))
+        let root = Mount::root(bin_name.as_deref());
+        let trail = root.trail();
+        let tree = alternative(commands, &root)
             .expect("hicli::App has no commands; add at least one via .command/.commands")
             .parser;
         // hicli spells the usage line itself (ADR-013): the name is display
-        // only, never `Args::set_name` (ADR-009 §3).
-        let mut parser = construct!(globals, tree)
-            .to_options()
-            .with_usage(usage_line(bin_name.into_iter().collect(), false));
+        // only, never `Args::set_name` (ADR-009 §3). `bpaf` calls the closure
+        // on the spot, so the top level's line is captured here, for a usage
+        // error that reached no command.
+        let root_usage = Rc::new(RefCell::new(Doc::default()));
+        let captured = root_usage.clone();
+        let line = usage_line(bin_name.into_iter().collect(), false);
+        let mut parser = construct!(globals, tree).to_options().with_usage(move |d| {
+            let usage = line(d);
+            *captured.borrow_mut() = usage.clone();
+            usage
+        });
         if let Some(about) = &about {
             parser = parser.descr(about.as_str());
         }
@@ -186,8 +199,14 @@ impl<G: 'static, Ctx: 'static> App<G, Ctx> {
         #[cfg(debug_assertions)]
         {
             let _ = parser.run_inner(&["--help"][..]);
+            trail.clear();
         }
-        (registry, parser)
+        let explainer = Explainer {
+            registry,
+            trail,
+            root_usage: root_usage.borrow().clone(),
+        };
+        (explainer, parser)
     }
 
     /// The top-level `bpaf` parser yielding `(globals, selected invocation)`.
@@ -203,24 +222,59 @@ impl<G: 'static, Ctx: 'static> App<G, Ctx> {
         self.fold().1
     }
 
-    /// Parse `args` in-process, returning the raw `bpaf` result.
+    /// Parse `args` in-process: the globals and the selected [`Invocation`],
+    /// or the [`Stop`] that ended the parse.
     ///
     /// `args` is anything iterable of string-likes, so it plugs straight into
     /// [`cli!`](crate::cli):
     /// `app().parse(cli! { event create x "My Event" })`.
     ///
+    /// A usage error is a [`Stop::Usage`]: `bpaf`'s message, and what hicli
+    /// knows about it — the command the parse reached and its usage line, and
+    /// a `did you mean` when `bpaf` offered none — each a value of its own
+    /// ([`UsageError`]). Its `Display` is exactly what [`App::run`] prints,
+    /// minus `Error: ` and colour. Help, version and completion are
+    /// [`Stop::Output`], `bpaf`'s output untouched.
+    ///
+    /// ```
+    /// # use hicli::bpaf::{positional, pure, Parser};
+    /// # use hicli::{cli, App, Stop};
+    /// let app = || {
+    ///     let rm = hicli::command("rm", "remove a track", positional::<String>("HASH"), |_, _: &()| {});
+    ///     App::new(pure(())).bin_name("mdma").command(hicli::group("queue", "the queue", vec![rm]))
+    /// };
+    ///
+    /// let Err(Stop::Usage(e)) = app().parse(cli! { queue rm }) else { panic!("a usage error") };
+    /// assert_eq!(e.message(), "expected `HASH`, pass `--help` for usage information");
+    /// assert_eq!(e.command(), ["queue", "rm"]);
+    /// assert_eq!(e.usage(), "Usage: mdma queue rm HASH");
+    /// assert_eq!(
+    ///     e.to_string(),
+    ///     "expected `HASH`, pass `--help` for usage information\n\nUsage: mdma queue rm HASH"
+    /// );
+    ///
+    /// let Err(Stop::Usage(e)) = app().parse(cli! { queue r }) else { panic!("a usage error") };
+    /// assert_eq!(e.suggestion(), Some("rm"));
+    /// ```
+    ///
+    /// `bpaf`'s own result is one call away: [`Stop::into_bpaf`], or
+    /// [`App::into_parser`] for the raw parser.
+    ///
     /// # Panics
     ///
-    /// Routes through [`App::into_parser`], so it panics if no command was
-    /// registered.
-    pub fn parse<I, S>(self, args: I) -> Result<(G, Invocation<Ctx>), ParseFailure>
+    /// Folds the same tree [`App::into_parser`] does, so it panics if no
+    /// command was registered.
+    pub fn parse<I, S>(self, args: I) -> Result<(G, Invocation<Ctx>), Stop>
     where
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
         let owned: Vec<String> = args.into_iter().map(Into::into).collect();
         let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
-        self.into_parser().run_inner(refs.as_slice())
+        let (explainer, parser) = self.fold();
+        parser
+            .run_inner(refs.as_slice())
+            .map_err(|f| explainer.explain(f, &owned))
     }
 
     /// Complete `args` in-process, returning the candidate **values**.
@@ -291,11 +345,11 @@ impl<G: 'static, Ctx: 'static> App<G, Ctx> {
     /// Run the app against `std::env::args()`.
     ///
     /// Steps: parse (remapping `bpaf`'s exit codes — usage `2`, help/version
-    /// `0`, appending a `did you mean` suggestion when `bpaf` produced none),
-    /// build the context via `mk_ctx`, then run the selected command. A
-    /// [`Success`] is carried out as its code and prints nothing; a
-    /// [`Failure`]'s message goes to stderr and its code — `2` for usage, `1`
-    /// for runtime — comes back. `hicli` never calls `std::process::exit`
+    /// `0` — and explaining a usage error, see [`UsageError`]), build the
+    /// context via `mk_ctx`, then run the selected command. A [`Success`] is
+    /// carried out as its code and prints nothing; a [`Failure`]'s message
+    /// goes to stderr and its code — `2` for usage, `1` for runtime — comes
+    /// back. `hicli` never calls `std::process::exit`
     /// itself: the code is *returned*, as a `std::process::ExitCode` that
     /// `main` can hand straight back.
     ///
@@ -309,9 +363,13 @@ impl<G: 'static, Ctx: 'static> App<G, Ctx> {
     /// (ADR-015), so:
     ///
     /// - A usage error **and** a [`Failure`]'s message go to stderr prefixed
-    ///   `Error: `. The `did you mean` hint is a line of its own below
-    ///   `bpaf`'s message. A `Failure`'s message is printed line for line as
-    ///   written; a line longer than 100 columns wraps.
+    ///   `Error: `. A usage error is `bpaf`'s message, then hicli's `did you
+    ///   mean` line when `bpaf` offered none, then a blank line and the usage
+    ///   line of the command the parse reached ([`UsageError`]). A `Failure`'s
+    ///   message is printed line for line as written; a line longer than 100
+    ///   columns wraps. A [`Failure::Usage`] is followed by a blank line and
+    ///   the usage line of the command that returned it, as a parse's usage
+    ///   error is; a [`Failure::Runtime`] is not.
     /// - Help and `--version` go to stdout, followed by a blank line.
     /// - With the default `color` feature, help and errors are styled (bold,
     ///   underline, the `Error: ` prefix bold red) — but only when stdout
@@ -320,8 +378,8 @@ impl<G: 'static, Ctx: 'static> App<G, Ctx> {
     ///   only control (`NO_COLOR`, `FORCE_COLOR`, … — see the crate docs'
     ///   *Features*); there is no `--color` flag.
     ///
-    /// [`App::parse`] returns the same message without the `Error: ` prefix,
-    /// never coloured.
+    /// [`App::parse`] returns the same usage error, whose `Display` is the
+    /// same text without the `Error: ` prefix, never coloured.
     ///
     /// Otherwise equivalent to `ExitCode::from(run_with_args(std::env::args().skip(1),
     /// mk_ctx))`; use [`App::run_with_args`] in tests, since `ExitCode` is not
@@ -345,8 +403,8 @@ impl<G: 'static, Ctx: 'static> App<G, Ctx> {
     ///
     /// This is the run-level test seam: it is exactly [`App::run`] minus the
     /// `std::env::args()` read and the `ExitCode` wrapper, so a test can drive
-    /// the whole pipeline — parse, exit-code remap, the `did you mean`
-    /// gap-closer, `mk_ctx`, dispatch and [`Success`]/[`Failure`]
+    /// the whole pipeline — parse, exit-code remap, the usage error's
+    /// explanation, `mk_ctx`, dispatch and [`Success`]/[`Failure`]
     /// propagation — in-process. `args` is anything iterable of string-likes,
     /// so it plugs straight into [`cli!`](crate::cli):
     /// `app().run_with_args(cli! { status }, mk_ctx)`.
@@ -359,7 +417,7 @@ impl<G: 'static, Ctx: 'static> App<G, Ctx> {
     /// printed exactly as [`App::run`] prints them, `Error: ` prefix and
     /// colour included — which this method does not capture or redirect.
     /// Assert rendered text through [`App::parse`] (which returns the
-    /// `ParseFailure` instead of printing it, plain).
+    /// [`Stop`] instead of printing it, plain).
     ///
     /// ```
     /// # use hicli::{App, cli};
@@ -391,14 +449,100 @@ impl<G: 'static, Ctx: 'static> App<G, Ctx> {
     {
         let args: Vec<String> = args.into_iter().map(Into::into).collect();
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        let (registry, parser) = self.fold();
+        let (explainer, parser) = self.fold();
         match parser.run_inner(refs.as_slice()) {
             Ok((globals, invocation)) => match mk_ctx(globals) {
-                Ok(ctx) => report_outcome(invocation.run(&ctx)),
+                Ok(ctx) => explainer.report_outcome(invocation.run(&ctx)),
+                // The context failed before any command ran: there is no
+                // command's usage line to show.
                 Err(e) => report_outcome(Err(e)),
             },
-            Err(failure) => report_failure(failure, &registry, &args),
+            Err(failure) => {
+                let stop = explainer.explain(failure, &args);
+                stop.print();
+                stop.exit_code()
+            }
         }
+    }
+}
+
+/// What explains a usage error after a parse (ADR-021): the top-level
+/// registry, the [`Trail`] the parse left, and the top level's usage line.
+struct Explainer {
+    /// The top-level spellings, for a parse that reached no command.
+    registry: Registry,
+    /// How far the parse got.
+    trail: Trail,
+    /// The top level's usage line, for a parse that reached no command.
+    root_usage: Doc,
+}
+
+impl Explainer {
+    /// `bpaf`'s failure `f` for `args` as a [`Stop`]: help, version and
+    /// completion as they are; a usage error with the deepest command the
+    /// parse reached, its usage line, and hicli's suggestion where `bpaf`
+    /// offered none.
+    fn explain(&self, f: ParseFailure, args: &[String]) -> Stop {
+        let ParseFailure::Stderr(doc) = &f else {
+            return Stop::Output(f);
+        };
+        let message = BpafMessage::of(doc);
+        // The `missing` hints arrive with ADR-021 §4; until then none is
+        // recorded, and the filter is the one they will go through.
+        let recorded: [(&'static str, &'static str); 0] = [];
+        let hints = recorded
+            .iter()
+            .filter(|(item, _)| message.expects(item))
+            .map(|&(_, hint)| hint)
+            .collect();
+        let deepest = self.trail.deepest();
+        let suggestion = if message.has_suggestion() {
+            None
+        } else {
+            match &deepest {
+                None => suggest(&self.registry, args),
+                Some(node) => node.scope.as_ref().and_then(|s| s.typo()),
+            }
+        };
+        let (command, usage) = match &deepest {
+            Some(node) => (node.path.clone(), node.usage.borrow().clone()),
+            None => (Vec::new(), self.root_usage.clone()),
+        };
+        Stop::Usage(UsageError::new(f, hints, suggestion, command, usage))
+    }
+
+    /// Print a command's outcome and return its process exit code. A
+    /// [`Failure::Usage`] is printed as a usage error of the command that
+    /// returned it (ADR-021 §6): its message, a blank line, the command's
+    /// usage line.
+    fn report_outcome(&self, outcome: Result<Success, Failure>) -> u8 {
+        match outcome {
+            Err(Failure::Usage(message)) => match self.usage_failure(&message) {
+                Some(e) => {
+                    let stop = Stop::Usage(e);
+                    stop.print();
+                    stop.exit_code()
+                }
+                None => report_outcome(Err(Failure::Usage(message))),
+            },
+            outcome => report_outcome(outcome),
+        }
+    }
+
+    /// A command's [`Failure::Usage`] `message` as a usage error of the
+    /// command the parse selected: the message as written (`help::verbatim`),
+    /// no hint or suggestion, and that command's path and usage line. `None`
+    /// when the parse reached no command.
+    fn usage_failure(&self, message: &str) -> Option<UsageError> {
+        let node = self.trail.deepest()?;
+        let usage = node.usage.borrow().clone();
+        Some(UsageError::new(
+            ParseFailure::Stderr(help::verbatim(message)),
+            Vec::new(),
+            None,
+            node.path.clone(),
+            usage,
+        ))
     }
 }
 
@@ -477,24 +621,16 @@ pub(crate) fn completions<T: 'static>(parser: impl Parser<T> + 'static, word: &s
 ///
 /// `bpaf` uses `1` for usage errors and `0` for help/version/completion; this
 /// remaps usage errors to `2` (leaving help/version/completion at `0`).
+///
+/// For a failure from the raw parser, [`App::into_parser`]. What
+/// [`App::parse`] returns is a [`Stop`], whose own [`Stop::exit_code`] says
+/// the same.
 pub fn exit_code_for(f: &ParseFailure) -> u8 {
     if matches!(f, ParseFailure::Stderr(..)) {
         2
     } else {
         0
     }
-}
-
-/// Print a parse failure to the right stream, appending a suggestion when
-/// `bpaf` produced none, and return the remapped exit code.
-///
-/// Printed by `bpaf`'s `print_message` — its one coloured path (ADR-015) —
-/// which also covers shell completion: it prints a `Completion` payload with
-/// `print!`, as is.
-fn report_failure(failure: ParseFailure, registry: &Registry, args: &[String]) -> u8 {
-    let code = exit_code_for(&failure);
-    suggested(failure, registry, args).print_message(help::WIDTH);
-    code
 }
 
 /// Print a command's outcome and return its process exit code.
@@ -516,42 +652,24 @@ fn report_outcome(outcome: Result<Success, Failure>) -> u8 {
     }
 }
 
-/// A usage error with a `did you mean` line appended when `bpaf` produced no
-/// suggestion of its own; every other failure — help, version, completion —
-/// untouched.
-fn suggested(failure: ParseFailure, registry: &Registry, args: &[String]) -> ParseFailure {
-    match failure {
-        ParseFailure::Stderr(doc) => {
-            if doc.monochrome(true).to_lowercase().contains("did you mean") {
-                return ParseFailure::Stderr(doc);
-            }
-            match suggest(registry, args) {
-                Some(name) => ParseFailure::Stderr(help::with_suggestion(&doc, &name)),
-                None => ParseFailure::Stderr(doc),
-            }
-        }
-        other => other,
-    }
-}
-
-/// The suggestion gap-closer: an edit-distance pass ([`closest`]) over the
-/// listed top-level command names, applied to the **command position only**.
+/// The top level's suggestion gap-closer: an edit-distance pass ([`closest`])
+/// over the listed top-level command names, applied to the **command position
+/// only**. Used when the parse reached no command; below the top level a
+/// plain group answers from the [`Trail`] instead (ADR-021 §3).
 ///
 /// A word that is any known spelling — an alias, a hidden command's name — is
 /// an exact match and gets no hint; only a listed command's canonical name is
 /// ever suggested.
 ///
-/// Scope (see ADR "suggestion-registry-is-top-level-only"): only the first argv
-/// word that is neither a flag nor a flag's value is considered. Nested commands
-/// and flags are covered by bpaf's own suggestions, and a top-level registry
-/// cannot speak for a subtree.
+/// Only the first argv word that is neither a flag nor a flag's value is
+/// considered (ADR-002); a top-level registry cannot speak for a subtree.
 ///
 /// Because hicli does not know which globals take a value, a bare word
 /// directly after a dashed token is assumed to be that option's value and is
 /// skipped. That trades a false negative (`app -v stauts` yields no hint) for
 /// never emitting a false positive on an option's value — the strictly safer
 /// direction for an error message.
-fn suggest(registry: &Registry, args: &[String]) -> Option<String> {
+fn suggest(registry: &Registry, args: &[String]) -> Option<&'static str> {
     let mut prev_was_flag = false;
     for tok in args {
         if tok == "--" {
@@ -571,7 +689,7 @@ fn suggest(registry: &Registry, args: &[String]) -> Option<String> {
         if registry.known.contains(&tok.as_str()) {
             return None;
         }
-        return closest(tok, registry.listed.iter().copied()).map(str::to_string);
+        return closest(tok, registry.listed.iter().copied());
     }
     None
 }
@@ -613,7 +731,11 @@ mod tests {
 
     /// The registry an app with these commands folds to.
     fn registry_of(commands: Vec<Command<()>>) -> Registry {
-        App::new(bpaf::pure(())).commands(commands).fold().0
+        App::new(bpaf::pure(()))
+            .commands(commands)
+            .fold()
+            .0
+            .registry
     }
 
     /// A do-nothing top-level command.
@@ -643,14 +765,8 @@ mod tests {
     #[test]
     fn suggest_matches_the_command_position() {
         let names = ["event", "status", "config"];
-        assert_eq!(
-            suggest(&all(&names), &argv(&["stauts"])),
-            Some("status".to_string())
-        );
-        assert_eq!(
-            suggest(&all(&names), &argv(&["evnt", "x"])),
-            Some("event".to_string())
-        );
+        assert_eq!(suggest(&all(&names), &argv(&["stauts"])), Some("status"));
+        assert_eq!(suggest(&all(&names), &argv(&["evnt", "x"])), Some("event"));
     }
 
     #[test]
@@ -671,7 +787,7 @@ mod tests {
         // an inline value carries its own `=`, so the next word is the command.
         assert_eq!(
             suggest(&all(&names), &argv(&["--home=evnt", "stauts"])),
-            Some("status".to_string())
+            Some("status")
         );
     }
 
@@ -697,19 +813,13 @@ mod tests {
     #[test]
     fn suggest_prefers_the_closest_name() {
         let names = ["config", "configure"];
-        assert_eq!(
-            suggest(&all(&names), &argv(&["confg"])),
-            Some("config".to_string())
-        );
+        assert_eq!(suggest(&all(&names), &argv(&["confg"])), Some("config"));
     }
 
     #[test]
     fn suggest_breaks_ties_by_registration_order() {
         let names = ["aa", "ab"];
-        assert_eq!(
-            suggest(&all(&names), &argv(&["ac"])),
-            Some("aa".to_string())
-        );
+        assert_eq!(suggest(&all(&names), &argv(&["ac"])), Some("aa"));
     }
 
     #[test]
@@ -763,36 +873,47 @@ mod tests {
     fn suggest_covers_registered_externals() {
         // externals push their name onto the same registry as leaves/groups.
         let names = ["event", "status", "foo"];
-        assert_eq!(
-            suggest(&all(&names), &argv(&["fooo"])),
-            Some("foo".to_string())
-        );
+        assert_eq!(suggest(&all(&names), &argv(&["fooo"])), Some("foo"));
+    }
+
+    /// An explainer over a top level of `names` whose parse reached no
+    /// command.
+    fn explainer(names: &[&'static str]) -> Explainer {
+        Explainer {
+            registry: all(names),
+            trail: Trail::default(),
+            root_usage: Doc::from("Usage: app COMMAND ..."),
+        }
     }
 
     #[test]
-    fn suggested_appends_a_line_when_bpaf_was_silent() {
-        let out = suggested(
-            ParseFailure::Stderr(bpaf::doc::Doc::from("no such command")),
-            &all(&["status"]),
+    fn explain_suggests_when_bpaf_was_silent() {
+        let stop = explainer(&["status"]).explain(
+            ParseFailure::Stderr(Doc::from("no such command")),
             &argv(&["stauts"]),
         );
+        let Stop::Usage(e) = stop else {
+            panic!("a usage error")
+        };
+        assert_eq!(e.suggestion(), Some("status"));
+        assert_eq!(e.command(), [] as [&str; 0]);
         assert_eq!(
-            out.unwrap_stderr(),
-            "no such command\ndid you mean `status`?"
+            e.to_string(),
+            "no such command\ndid you mean `status`?\n\nUsage: app COMMAND ..."
         );
     }
 
     #[test]
-    fn suggested_passes_help_and_completion_through() {
-        let r = all(&["status"]);
+    fn explain_passes_help_and_completion_through() {
+        let ex = explainer(&["status"]);
         let typo = argv(&["stauts"]);
-        let help = suggested(
-            ParseFailure::Stdout(bpaf::doc::Doc::from("Usage: stauts"), false),
-            &r,
+        let help = ex.explain(
+            ParseFailure::Stdout(Doc::from("Usage: stauts"), false),
             &typo,
         );
+        assert!(matches!(help, Stop::Output(_)));
         assert_eq!(help.unwrap_stdout(), "Usage: stauts");
-        let completion = suggested(ParseFailure::Completion("stauts\n".into()), &r, &typo);
+        let completion = ex.explain(ParseFailure::Completion("stauts\n".into()), &typo);
         assert_eq!(completion.unwrap_stdout(), "stauts\n");
     }
 
@@ -882,14 +1003,55 @@ mod tests {
     }
 
     #[test]
-    fn suggested_keeps_bpafs_own_suggestion() {
+    fn explain_keeps_bpafs_own_suggestion() {
         // Capital `D`: detection is case-insensitive.
         let msg = "No such command: `stauts`. Did you mean `status`?";
-        let out = suggested(
-            ParseFailure::Stderr(bpaf::doc::Doc::from(msg)),
-            &all(&["status"]),
-            &argv(&["stauts"]),
+        let stop = explainer(&["status"])
+            .explain(ParseFailure::Stderr(Doc::from(msg)), &argv(&["stauts"]));
+        let Stop::Usage(e) = stop else {
+            panic!("a usage error")
+        };
+        assert_eq!(e.suggestion(), None);
+        assert_eq!(e.message(), msg);
+        assert_eq!(e.to_string(), format!("{msg}\n\nUsage: app COMMAND ..."));
+    }
+
+    #[test]
+    fn report_outcome_after_a_parse_returns_the_exit_code() {
+        let ex = explainer(&["status"]);
+        assert_eq!(ex.report_outcome(Err(Failure::usage("u"))), 2);
+        assert_eq!(ex.report_outcome(Err(Failure::runtime("boom"))), 1);
+        assert_eq!(ex.report_outcome(Ok(Success::code(3))), 3);
+    }
+
+    /// D4 (ADR-021 §6): a command's `Failure::Usage` is printed as a usage
+    /// error of the command that returned it — its message as written, a
+    /// blank line, that command's usage line.
+    #[test]
+    fn a_commands_usage_failure_is_explained_by_its_own_usage_line() {
+        let rm = crate::command(
+            "rm",
+            "remove a track",
+            bpaf::positional::<String>("HASH").optional(),
+            |_, _: &()| Err::<(), _>(Failure::usage("give a HASH,\nor pipe hashes in")),
         );
-        assert_eq!(out.unwrap_stderr(), msg);
+        let queue = crate::group("queue", "the queue", vec![rm]);
+        let (ex, parser) = App::new(bpaf::pure(()))
+            .bin_name("mdma")
+            .command(queue)
+            .fold();
+        let ((), invocation) = parser.run_inner(&["queue", "rm"][..]).expect("parses");
+        let Err(Failure::Usage(message)) = invocation.run(&()) else {
+            panic!("a usage failure")
+        };
+        let e = ex.usage_failure(&message).expect("a command was reached");
+        assert_eq!(e.command(), ["queue", "rm"]);
+        assert_eq!(e.message(), "give a HASH,\nor pipe hashes in");
+        assert_eq!(
+            e.to_string(),
+            "give a HASH,\nor pipe hashes in\n\nUsage: mdma queue rm [HASH]"
+        );
+        // Nothing reached, nothing to explain it by: printed as before.
+        assert!(explainer(&["status"]).usage_failure("u").is_none());
     }
 }

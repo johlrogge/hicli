@@ -8,7 +8,7 @@
 //! Everything is in-process: `App::parse` and `App::run_with_args`.
 
 use hicli::bpaf::{Bpaf, ParseFailure};
-use hicli::{app, cli, command, group, App, Arg};
+use hicli::{app, cli, command, group, App, Arg, Stop};
 
 /// Global options
 #[derive(Debug, Clone, Bpaf)]
@@ -156,7 +156,7 @@ fn playr() -> App<Globals, Ctx> {
 /// The help page `args` prints.
 fn help(app: App<Globals, Ctx>, args: &[&str]) -> String {
     match app.parse(args.iter().copied()) {
-        Err(e @ ParseFailure::Stdout(..)) => e.unwrap_stdout(),
+        Err(e @ Stop::Output(ParseFailure::Stdout(..))) => e.unwrap_stdout(),
         Err(other) => panic!("{args:?}: expected help, got {other:?}"),
         Ok(_) => panic!("{args:?}: expected help, it parsed"),
     }

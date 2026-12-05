@@ -26,7 +26,7 @@
 //!   [`group`](fn@group), [`App::new`], [`App::commands`]), so anything that
 //!   outgrows a macro can be written out by hand.
 //! - **Exit-code remap.** `bpaf` uses `1` for usage errors and `0` for
-//!   help/version; [`App::run`] remaps usage to `2` (see [`exit_code_for`]).
+//!   help/version; [`App::run`] remaps usage to `2` (see [`Stop::exit_code`]).
 //!   A command reports its own outcome as a value: a [`Success`] carrying an
 //!   exit code and printing nothing (how an external subcommand forwards its
 //!   child's code), or a [`Failure`] — usage `2`, runtime `1` — whose message
@@ -42,15 +42,17 @@
 //!   the command, exit code — returning the code instead of touching the
 //!   process, so `App::run` itself is covered by ordinary tests. The [`cli!`] /
 //!   [`cli_test!`] macros let tests read like the terminal.
-//! - **Typo suggestions.** On a usage error with no built-in `bpaf`
-//!   suggestion, an edit-distance pass (one edit under six letters, two from
-//!   six; a swapped pair counts as one) over the listed (non-hidden) **top-level**
-//!   command names — applied to the command position only — appends a `did you
-//!   mean` hint. Aliases and hidden names are recognised as exact matches but
-//!   never suggested, so a hint never reveals what `--help` does not show. This
-//!   gap-closer runs only on the run path ([`App::run`] /
-//!   [`App::run_with_args`]); a usage error returned by [`App::parse`] carries
-//!   `bpaf`'s own suggestions, never hicli's hint.
+//! - **Errors that answer themselves.** A usage error is a [`UsageError`]
+//!   (ADR-021): `bpaf`'s message, then — on a line of its own, when `bpaf`
+//!   suggested nothing — hicli's `did you mean`, then a blank line and the
+//!   usage line of the command the parse reached. The suggestion is an
+//!   edit-distance pass (one edit under six letters, two from six; a swapped
+//!   pair counts as one) over the listed (non-hidden) names where the word
+//!   was typed: the top-level commands, or a plain group's children. Aliases
+//!   and hidden names are recognised as exact matches but never suggested, so
+//!   a hint never reveals what `--help` does not show. [`App::parse`] returns
+//!   the same error [`App::run`] prints, each part a value of its own
+//!   ([`Stop`]).
 //!
 //! `hicli` re-exports [`bpaf`] for its builder API (`hicli::bpaf::positional`
 //! and friends). An argument type spelled by [`#[derive(Arg)]`](derive@Arg)'s
@@ -296,8 +298,8 @@
 //! `bpaf = { version = "0.9", features = ["bright-color"] }` beside `hicli`.
 //!
 //! The test seams never colour: [`App::parse`] and [`App::complete`] return
-//! `bpaf`'s plain text, without the `Error: ` prefix, whatever the feature and
-//! the environment — so a snapshot test is the same everywhere.
+//! plain text, without the `Error: ` prefix, whatever the feature and the
+//! environment — so a snapshot test is the same everywhere.
 
 pub use bpaf;
 
@@ -1025,6 +1027,7 @@ pub use hicli_macros::cli;
 extern crate self as hicli;
 
 mod app;
+mod bpaf_text;
 mod choice;
 mod command;
 mod completion;
@@ -1032,6 +1035,7 @@ mod external;
 mod help;
 mod invocation;
 mod macros;
+mod stop;
 
 pub mod arg;
 pub mod outcome;
@@ -1067,6 +1071,7 @@ pub use completion::{completion_script, Shell};
 pub use external::{ArgSchema, ArgSpec, ExternalCommand};
 pub use invocation::Invocation;
 pub use outcome::{Failure, IntoOutcome, Outcome, Success};
+pub use stop::{Stop, UsageError};
 
 // The trait and the derive that implements it, kept together on purpose: they
 // share the name `Arg` across the type and macro namespaces, so one

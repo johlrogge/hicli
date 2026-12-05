@@ -10,7 +10,7 @@
 #![allow(missing_docs)]
 
 use hicli::bpaf::{Bpaf, Parser};
-use hicli::{app, cli, command, exit_code_for, group, App, Arg, Candidate, Choice};
+use hicli::{app, cli, command, group, App, Arg, Candidate, Choice, Stop};
 
 /// The shared context: nothing here runs a command.
 pub struct Ctx;
@@ -147,15 +147,18 @@ fn app() -> App<(), Ctx> {
 /// `app <args…>`'s help, which must exit 0.
 fn help_of(args: Vec<String>) -> String {
     let e = app().parse(args).err().expect("--help short-circuits");
-    assert_eq!(exit_code_for(&e), 0);
+    assert_eq!(e.exit_code(), 0);
     e.unwrap_stdout()
 }
 
 /// `app <args…>`'s usage error, which must exit 2.
 fn error_of(args: Vec<String>) -> String {
     let e = app().parse(args).err().expect("a usage error");
-    assert_eq!(exit_code_for(&e), 2);
-    e.unwrap_stderr()
+    assert_eq!(e.exit_code(), 2);
+    match e {
+        Stop::Usage(e) => e.message(),
+        Stop::Output(o) => panic!("not a usage error: {o:?}"),
+    }
 }
 
 /// The composite `app <args…>` parsed `export` into.
@@ -406,7 +409,7 @@ fn an_option_field_is_its_types_parser_made_optional() {
         .err()
         .expect("a usage error");
     assert_eq!(
-        e.unwrap_stderr(),
+        e.into_bpaf().unwrap_stderr(),
         "couldn't parse `9`: `--bpm`: a tempo is from 20 to 300"
     );
     let help = optionals_app()
@@ -453,9 +456,9 @@ fn a_single_global_is_a_spelled_newtype_with_an_env_fallback() {
         .parse(cli! { --addr pi.local ping })
         .err()
         .expect("a usage error");
-    assert_eq!(exit_code_for(&e), 2);
+    assert_eq!(e.exit_code(), 2);
     assert_eq!(
-        e.unwrap_stderr(),
+        e.into_bpaf().unwrap_stderr(),
         "couldn't parse `pi.local`: `--addr`: invalid socket address syntax"
     );
     let help = with_one_global()

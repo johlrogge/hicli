@@ -132,8 +132,12 @@ $ PLAYR_NODE=pi.local playr playback stop
 pi.local: stopped
 $ playr playbak stop
 Error: no such command or positional: `playbak`, did you mean `playback`?
+
+Usage: playr [--node=HOST] COMMAND ...
 $ playr playback set-output
 Error: expected `NAME`, pass `--help` for usage information
+
+Usage: playr playback set-output NAME
 $ echo $?
 2
 ```
@@ -214,10 +218,14 @@ message names the value, the argument it was given to, and what is wrong:
 ```console
 $ playr playback set-output HDMI
 Error: couldn't parse `HDMI`: `NAME`: a name uses only a-z, 0-9 and -
+
+Usage: playr playback set-output NAME
 $ echo $?
 2
 $ playr --node pi.local:http ping
 Error: couldn't parse `pi.local:http`: `--node`: `http` is not a port number
+
+Usage: playr ping
 ```
 
 Known gap: an argument spelled by bpaf, a field of a `#[derive(Bpaf)]` struct, is
@@ -444,8 +452,12 @@ $ playr search --added=-7
 localhost: search None artist=None bpm=None unplayed=false added=Some(DaysBack(7))
 $ playr search --added -7
 Error: `--added` requires an argument `DAYS`, got a flag `-7`, try `--added=-7` to use it as an argument
+
+Usage: playr search (COMMAND ... | [--added=DAYS] [--artist=NAME] [--bpm=BPM] [--unplayed] [QUERY])
 $ playr search --added=-x
 Error: couldn't parse `-x`: `--added`: not a number of days back, such as -7
+
+Usage: playr search (COMMAND ... | [--added=DAYS] [--artist=NAME] [--bpm=BPM] [--unplayed] [QUERY])
 ```
 
 hicli keeps to the standard rule rather than special-casing hyphen values: a parser
@@ -551,8 +563,12 @@ $ playr library archive
 localhost: 3 files in the archive
 $ playr library archive emtpy
 Error: no such command or positional: `emtpy`, did you mean `empty`?
+
+Usage: playr library archive [COMMAND ...]
 $ playr library archive empty
 Error: this cannot be undone: pass --yes to confirm
+
+Usage: playr library archive empty [--yes]
 $ echo $?
 2
 $ playr library archive empty --yes
@@ -643,6 +659,8 @@ follow it; a misspelled one gets a "did you mean":
 ```console
 $ playr source bandcamp
 Error: expected a command after `bandcamp`: `check-updates`
+
+Usage: playr source (COMMAND ... | SOURCE COMMAND ...)
 ```
 
 Commands without the `curried` mark, like `list`, are matched first, so a source
@@ -746,8 +764,12 @@ Commands without the `curried` mark, like `list`, don't take the options. After
 ```console
 $ playr collection list --dry-run
 Error: `--dry-run` is not expected in this context
+
+Usage: playr collection list
 $ playr collection --dry-run list
 Error: `collection list` does not accept `[--dry-run] [--depth=N]`
+
+Usage: playr collection (COMMAND ... | [--dry-run] [--depth=N] COMMAND ...)
 ```
 
 The options are accepted anywhere after the group's name, at any depth beneath it
@@ -890,8 +912,12 @@ error that lists the names, and suggests one if it is close:
 ```console
 $ playr sort key
 Error: couldn't parse `key`: `KEY`: expected `bpm`, `title` or `artist`
+
+Usage: playr sort [--descending] KEY
 $ playr sort bmp
 Error: couldn't parse `bmp`: `KEY`: expected `bpm`, `title` or `artist`; did you mean `bpm`?
+
+Usage: playr sort [--descending] KEY
 ```
 
 The names complete on their own, with no completer to write. `sort <TAB>` offers
@@ -1097,7 +1123,7 @@ need a subprocess or golden files:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hicli::{cli, cli_test, exit_code_for};
+    use hicli::{cli, cli_test, Stop};
 
     cli_test! {
         app: app();
@@ -1111,15 +1137,17 @@ mod tests {
             assert_eq!(globals.node.host, "pi.local");
         },
         set_output_needs_a_name: { playback set-output } => |r| {
-            let e = r.err().expect("a usage error");
-            assert_eq!(exit_code_for(&e), 2);
-            assert!(e.unwrap_stderr().contains("NAME"));
+            let Err(Stop::Usage(e)) = r else { panic!("a usage error") };
+            assert!(e.message().contains("NAME"));
+            assert_eq!(e.command(), ["playback", "set-output"]);
+            assert_eq!(e.usage(), "Usage: playback set-output NAME");
         },
         output_names_are_checked: { playback set-output HDMI } => |r| {
-            let e = r.err().expect("a usage error");
-            assert_eq!(exit_code_for(&e), 2);
+            let stop = r.err().expect("a usage error");
+            assert_eq!(stop.exit_code(), 2);
+            let Stop::Usage(e) = stop else { panic!("a usage error") };
             assert_eq!(
-                e.unwrap_stderr(),
+                e.message(),
                 "couldn't parse `HDMI`: `NAME`: a name uses only a-z, 0-9 and -"
             );
         },
@@ -1158,7 +1186,10 @@ mod tests {
   `set-output`, `--dry-run` and `--since=-7` are one word each, and `"My Event"` is
   one word with a space in it.
 - `App::parse` returns the parsed globals and the selected command, in that order, or
-  the error that would be printed. `App::run_with_args` runs everything and returns the exit code
+  a `Stop`: `Stop::Usage(UsageError)` (exit 2; `message()`, `command()`, `usage()`,
+  `suggestion()`, and `Display` is what `run` prints minus `Error: `) or `Stop::Output`
+  (`--help`, `--version`, completion; exit 0). `stop.exit_code()` gives the code.
+  `App::run_with_args` runs everything and returns the exit code
   that `main` would. `App::complete` returns what the shell would offer.
 - Commands are ordinary functions, so you can call them directly.
 - `App::run` starts every usage line with the binary's name (`Usage: playr playback

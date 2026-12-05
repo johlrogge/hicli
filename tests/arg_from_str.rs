@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use hicli::bpaf::{pure, ParseFailure, Parser};
-use hicli::{app, cli, command, exit_code_for, App, Arg, Shell};
+use hicli::{app, cli, command, App, Arg, Shell, Stop};
 
 /// The shared context: nothing here runs a command.
 pub struct Ctx;
@@ -148,16 +148,19 @@ fn app() -> App<(), Ctx> {
 /// `app <args…>`'s help, which must exit 0.
 fn help_of(args: Vec<String>) -> String {
     let e = app().parse(args).err().expect("--help short-circuits");
-    assert_eq!(exit_code_for(&e), 0);
+    assert_eq!(e.exit_code(), 0);
     e.unwrap_stdout()
 }
 
 /// `app <args…>`'s usage error, which must exit 2.
 fn error_of(args: Vec<String>) -> String {
     let e = app().parse(args.clone()).err().expect("a usage error");
-    assert_eq!(exit_code_for(&e), 2);
+    assert_eq!(e.exit_code(), 2);
     assert_eq!(app().run_with_args(args, |_| Ok(Ctx)), 2);
-    e.unwrap_stderr()
+    match e {
+        Stop::Usage(e) => e.message(),
+        Stop::Output(o) => panic!("not a usage error: {o:?}"),
+    }
 }
 
 /// `T`'s parser run alone over `args`.
@@ -170,7 +173,7 @@ fn complete_at(rev: usize, words: &[&str]) -> String {
     let args: Vec<String> = std::iter::once(format!("--bpaf-complete-rev={rev}"))
         .chain(words.iter().map(|w| (*w).to_string()))
         .collect();
-    match app().parse(args) {
+    match app().parse(args).map_err(Stop::into_bpaf) {
         Err(ParseFailure::Completion(out)) => out,
         Err(ParseFailure::Stderr(msg)) => panic!("rev {rev}: usage error:\n{msg}"),
         Err(ParseFailure::Stdout(..)) => panic!("rev {rev}: rendered as help"),

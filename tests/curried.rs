@@ -18,7 +18,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use hicli::bpaf::{pure, Bpaf, ParseFailure};
-use hicli::{app, cli, command, exit_code_for, group, App, Arg, Candidate, Failure, Outcome};
+use hicli::{app, cli, command, group, App, Arg, Candidate, Failure, Outcome, Stop};
 
 // --- the consumer's context and argument types --------------------------------
 
@@ -268,10 +268,7 @@ fn path(args: &[&str]) -> Vec<&'static str> {
 fn usage_error(args: &[&str]) -> String {
     match app().parse(args.iter().copied()) {
         Ok((_, inv)) => panic!("{args:?} parsed, as {:?}", inv.path()),
-        Err(e @ ParseFailure::Stderr(..)) => {
-            assert_eq!(exit_code_for(&e), 2, "{args:?}");
-            e.unwrap_stderr()
-        }
+        Err(Stop::Usage(e)) => e.message(),
         Err(e) => panic!("{args:?}: not a usage error: {e:?}"),
     }
 }
@@ -280,7 +277,7 @@ fn usage_error(args: &[&str]) -> String {
 fn help(args: &[&str]) -> String {
     match app().parse(args.iter().copied()) {
         Ok((_, inv)) => panic!("{args:?} parsed, as {:?}", inv.path()),
-        Err(e @ ParseFailure::Stdout(..)) => e.unwrap_stdout(),
+        Err(e @ Stop::Output(ParseFailure::Stdout(..))) => e.unwrap_stdout(),
         Err(e) => panic!("{args:?}: not help: {e:?}"),
     }
 }
@@ -387,6 +384,22 @@ fn source_name_without_command_fails() {
         "{msg}"
     );
     assert_eq!(run(&["source", "bandcamp"]).0, 2);
+}
+
+/// A curried group without its command shows the group's usage line
+/// (ADR-021 §2): the bound commands were never reached.
+#[test]
+fn source_name_without_command_shows_the_groups_usage() {
+    let Err(Stop::Usage(e)) = app().parse(["source", "bandcamp"]) else {
+        panic!("a usage error")
+    };
+    assert_eq!(e.command(), ["source"]);
+    assert_eq!(
+        e.usage(),
+        "Usage: source (COMMAND ... | SOURCE-NAME COMMAND ...)"
+    );
+    // The curried group wrote its own complete message: no hicli suggestion.
+    assert_eq!(e.suggestion(), None);
 }
 
 #[test]

@@ -10,6 +10,10 @@ is reworded accordingly.
 
 Amended (#30), 2026-11-05: §4, long usage lines wrap between items.
 
+Amended by [ADR-021](021-a-parse-stops-with-what-it-knows.md) (#34),
+2026-12-05: the usage line also follows a usage error — the line of the
+deepest command the parse reached, captured when it is rendered here.
+
 Closes johlrogge/hicli#21 (usage lines name no binary) and johlrogge/hicli#28
 (a trailing space after a command without arguments). Keeps ADR-009 §3: hicli
 still never hands `bpaf` the program name. Generalises what ADR-011 §4 did for

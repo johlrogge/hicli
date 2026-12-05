@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::net::SocketAddr;
 
 use hicli::bpaf::pure;
-use hicli::{app, cli, command, exit_code_for, App, Arg};
+use hicli::{app, cli, command, App, Arg};
 
 /// Records what the command was handed.
 #[derive(Default)]
@@ -72,12 +72,12 @@ fn an_environment_value_is_parsed_named_and_counts_as_given() {
 
     std::env::set_var(VAR, "x");
     let e = app().parse(cli! { connect }).err().expect("a usage error");
-    assert_eq!(exit_code_for(&e), 2);
+    assert_eq!(e.exit_code(), 2);
     // bpaf prints no word for a value that came from the environment, only
     // `couldn't parse:`; hicli names the option and the variable it came from,
     // and never echoes the value — the environment is where secrets live.
     assert_eq!(
-        e.unwrap_stderr(),
+        e.into_bpaf().unwrap_stderr(),
         "couldn't parse: `--addr` from `$HICLI_ARG_ENV_TEST_ADDR`: invalid socket address syntax"
     );
     // The same word typed on the command line is named as the option only.
@@ -86,7 +86,7 @@ fn an_environment_value_is_parsed_named_and_counts_as_given() {
         .err()
         .expect("a usage error");
     assert_eq!(
-        e.unwrap_stderr(),
+        e.into_bpaf().unwrap_stderr(),
         "couldn't parse `y`: `--addr`: invalid socket address syntax"
     );
 

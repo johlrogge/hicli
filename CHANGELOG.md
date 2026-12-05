@@ -9,6 +9,50 @@ Before 1.0, a minor version may carry breaking changes; they are listed under
 
 ## [Unreleased]
 
+### Breaking
+
+- `App::parse` returns `Result<(G, Invocation<Ctx>), Stop>` instead of bpaf's
+  `ParseFailure` (ADR-021). `Stop::Usage(UsageError)` is a usage error;
+  `Stop::Output(ParseFailure)` is bpaf's help, version or completion, untouched.
+  `UsageError` keeps bpaf's failure (`into_bpaf()`, `as_bpaf()`) and adds
+  `message()`, `suggestion()`, `command()`, `usage()` and `hints()`. `cli_test!`'s
+  closure receives the same `Result`. `App::into_parser` and `exit_code_for` stay
+  raw bpaf.
+  - `exit_code_for(&e)` on `App::parse`'s error becomes `e.exit_code()`.
+  - `e.unwrap_stderr()` / `e.unwrap_stdout()` still work on a `Stop`; to match on
+    bpaf's variants, use `e.into_bpaf()`.
+- A usage error ends with the usage line of the command the parse reached, after
+  a blank line, and — where bpaf suggested nothing — hicli's `did you mean` on a
+  line of its own above it (#34):
+
+  ```text
+  Error: expected `HASH`, pass `--help` for usage information
+
+  Usage: mdma play HASH
+  ```
+
+  This is what `run` prints and what `unwrap_stderr()` / `Display` return, so
+  exact `unwrap_stderr()` assertions gain these lines; assert `e.message()` for
+  bpaf's sentence alone.
+- A command's `Failure::Usage` is printed the same way: its message, a blank line,
+  and that command's usage line.
+- **mdma-cli:** the `--help` re-parse that cut out the Usage paragraph can go — the
+  line is already there; tests on `App::parse` errors move from `ParseFailure` to
+  `Stop` (`let Err(Stop::Usage(e)) = r`, then `e.message()` / `e.usage()`).
+
+### Added
+
+- hicli's `did you mean` answers a typo in every plain group without a default, not
+  only at the top level: `mdma queue r` suggests `rm`, where bpaf's own threshold
+  is silent on a short word (#15). An alias or hidden name typed exactly gets none,
+  and only listed names are ever suggested. It now reaches `App::parse` too, as
+  `UsageError::suggestion()`.
+
+### Documentation
+
+- PLAN.md keeps the evidence for ADR-016 §9 in *Signals: where hicli is outgrowing
+  bpaf*.
+
 ## [0.8.1] — 2026-12-05
 
 ### Fixed

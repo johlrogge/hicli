@@ -276,7 +276,8 @@ rendering, completion protocol. The direction this sets:
 - **Revisit replacing the runtime only on real pain** — a limit bpaf will not
   take upstream and a consumer cannot live with. Not before, and not for
   uniformity's sake: the derive layer moving to hicli is not a plan to move
-  the rest.
+  the rest. The evidence is kept in PLAN.md, *Signals: where hicli is
+  outgrowing bpaf*.
 
 ## Why
 

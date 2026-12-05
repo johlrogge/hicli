@@ -3,7 +3,7 @@
 //! consumer writes them, and asserted in-process.
 
 use hicli::bpaf::pure;
-use hicli::{app, cli, command, exit_code_for, group, App, Failure};
+use hicli::{app, cli, command, group, App, Failure};
 
 /// The shared context: nothing is recorded, only parsing and help are tested.
 pub struct Ctx;
@@ -67,13 +67,10 @@ fn app() -> App<(), Ctx> {
     .version("9.8.7")
 }
 
-/// `app <args…>`'s stdout, from a `ParseFailure` that exits `0`.
+/// `app <args…>`'s stdout, from a `Stop` that exits `0`.
 fn stdout_of(args: Vec<String>) -> String {
-    let e = app()
-        .parse(args)
-        .err()
-        .expect("short-circuits with a ParseFailure");
-    assert_eq!(exit_code_for(&e), 0);
+    let e = app().parse(args).err().expect("short-circuits with a Stop");
+    assert_eq!(e.exit_code(), 0);
     e.unwrap_stdout()
 }
 
@@ -172,11 +169,12 @@ fn an_alias_is_not_listed_in_help() {
 
 // --- bpaf's own suggestions -------------------------------------------------------
 
-/// The usage error `app <args…>` returns from `App::parse` — `bpaf`'s own
-/// message, with its own suggestions and without hicli's run-path hint.
+/// The usage error `app <args…>` returns from `App::parse`, as `run` prints
+/// it: `bpaf`'s message with its own suggestions, hicli's `did you mean`, and
+/// the usage line.
 fn usage_error_of(args: Vec<String>) -> String {
     let e = app().parse(args).err().expect("a usage error");
-    assert_eq!(exit_code_for(&e), 2);
+    assert_eq!(e.exit_code(), 2);
     e.unwrap_stderr()
 }
 

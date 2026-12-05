@@ -202,7 +202,7 @@ fn a_configured_out_command_in_a_file_is_not_registered() {
         .parse(cli! { event roster })
         .err()
         .expect("`roster` is not compiled, so it is not a command");
-    assert_eq!(hicli::exit_code_for(&e), 2);
+    assert_eq!(e.exit_code(), 2);
 
     let e = app()
         .parse(cli! { event --help })
@@ -223,7 +223,7 @@ fn a_configured_out_file_group_is_not_registered_and_needs_no_file() {
         .parse(cli! { event gone })
         .err()
         .expect("`gone` is not compiled, so it is not a group");
-    assert_eq!(hicli::exit_code_for(&e), 2);
+    assert_eq!(e.exit_code(), 2);
 
     let e = app()
         .parse(cli! { event --help })

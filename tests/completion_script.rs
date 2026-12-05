@@ -17,7 +17,7 @@
 //! Everything here is in-process; nothing spawns a subprocess.
 
 use hicli::bpaf::{pure, Bpaf, ParseFailure};
-use hicli::{app, cli, command, completion_script, exit_code_for, App, Arg, Candidate, Shell};
+use hicli::{app, cli, command, completion_script, App, Arg, Candidate, Shell, Stop};
 
 /// The shared context: nothing here runs a command, only parses and completes.
 pub struct Ctx;
@@ -233,12 +233,12 @@ fn the_documented_generate_completions_command_parses_and_runs() {
 #[test]
 fn an_unknown_shell_is_a_usage_error_naming_the_choices() {
     match app().parse(cli! { "generate-completions" tcsh }) {
-        Err(e @ ParseFailure::Stderr(..)) => {
-            assert_eq!(exit_code_for(&e), 2);
+        Err(Stop::Usage(e)) => {
             assert_eq!(
-                e.unwrap_stderr(),
+                e.message(),
                 "couldn't parse `tcsh`: `SHELL`: expected `bash`, `zsh` or `fish`"
             );
+            assert_eq!(Stop::Usage(e).exit_code(), 2);
         }
         Err(_) => panic!("not a usage error"),
         Ok(_) => panic!("an unknown shell parsed"),
@@ -281,7 +281,7 @@ fn style_flags_are_not_wired_by_design() {
     // `run_with_args` does, so this is what `run`'s parse step sees: an unknown
     // flag, not a script and not an exit.
     for flag in STYLE_FLAGS {
-        match app().parse([flag]) {
+        match app().parse([flag]).map_err(Stop::into_bpaf) {
             Err(ParseFailure::Stderr(msg)) => {
                 let text = msg.to_string();
                 assert!(
@@ -317,7 +317,7 @@ fn complete_at(rev: usize, words: &[&str]) -> String {
     let args: Vec<String> = std::iter::once(format!("--bpaf-complete-rev={rev}"))
         .chain(words.iter().map(|w| (*w).to_string()))
         .collect();
-    match app().parse(args) {
+    match app().parse(args).map_err(Stop::into_bpaf) {
         Err(ParseFailure::Completion(out)) => out,
         Err(ParseFailure::Stderr(msg)) => panic!("rev {rev}: usage error:\n{msg}"),
         Err(ParseFailure::Stdout(..)) => panic!("rev {rev}: rendered as help"),

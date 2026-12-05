@@ -51,7 +51,10 @@ Run `just ci` before considering any change done.
 - **Stable Rust only.** No nightly-only features, ever — this is a dependency other
   stable-toolchain CLIs pin.
 - **`bpaf` is re-exported, not wrapped opaquely.** Don't hide `bpaf` types behind
-  newtypes without a reason spelled out in `docs/PLAN.md`. Consumers using
+  newtypes without a reason spelled out in `docs/PLAN.md`. The one exception is
+  `App::parse`'s error, a `Stop` (ADR-021), for the reasons in PLAN.md's
+  *`App::parse` returns `Stop`, not bpaf's `ParseFailure`* — and even there bpaf's
+  own failure is one call away (`into_bpaf`), and `App::into_parser` stays raw bpaf. Consumers using
   `#[derive(Bpaf)]` (for what spelled and composed types do not cover — guards,
   `some`, a fallback shown in help) also add
   `bpaf = "0.9"` directly (the derive expands to `::bpaf::…` paths that don't
@@ -104,7 +107,18 @@ Run `just ci` before considering any change done.
   use); a field's doc comment's first paragraph overrides its type's help
   through `ArgHelp`, and the struct's doc is a section heading; a spelled option
   takes `env = "VAR"`. A single global is a spelled newtype, several are a
-  composed struct, and neither needs a direct `bpaf` dependency.
+  composed struct, and neither needs a direct `bpaf` dependency. And — for
+  mdma-cli's usage errors (ADR-021) — `App::parse` returns a `Stop`:
+  `Stop::Output` is bpaf's help/version/completion untouched, `Stop::Usage` a
+  `UsageError` keeping bpaf's failure as it came and hicli's additions as data
+  (`command()` and `usage()`, the deepest command the parse reached and its
+  usage line, recorded on a trail while bpaf parses; `suggestion()`, hicli's
+  `did you mean` at the top level and in every plain group without a default,
+  only where bpaf said nothing; `hints()`); its `Display` is exactly what `run`
+  prints — the message, the hints, the suggestion, a blank line, the usage line
+  — and a command's `Failure::Usage` is printed the same way with its own usage
+  line. bpaf's prose is read in one file, `src/bpaf_text.rs`, pinned by
+  `tests/bpaf_contract.rs`.
   **The bar for a new mechanism** is our own analysis of real consumer code
   (mdma-cli, moniker, ctx): it removes redundancy, makes the code more
   expressive, or makes it more consistent. We own the experience; a consumer not
@@ -116,7 +130,8 @@ Run `just ci` before considering any change done.
   beyond ADR-016's five and ADR-019's `env` (`fallback`/`default`, `some`, …),
   tuple-struct composition, `Vec<T>` of an argument type, an override for a
   composite's heading, `Option` for a curried parameter or a group's `args`,
-  `#[arg(parser = …)]`, completion masks, globals-aware completion.
+  `#[arg(parser = …)]`, completion masks, globals-aware completion, a const
+  path for `missing`, a `{command}` placeholder.
   Rejected outright, not just deferred: `inventory`-style auto-registration,
   and `#[arg]` on a field (ADR-019).
 - **No implicit `$PATH` scanning** for external subcommand discovery — allowlist by

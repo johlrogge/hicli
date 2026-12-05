@@ -71,12 +71,12 @@ macro_rules! app {
 /// braces, same rules as [`cli!`](crate::cli)), forwarded to `cli!` as token
 /// trees, which keep their spans — so `{ playback set-output }` is two words
 /// here exactly as it is in `cli!`. The right side is a closure that receives
-/// the parse `Result<(G, Invocation<Ctx>), bpaf::ParseFailure>`. A leading
-/// `app: <expr>;` header supplies the consumer's `App` builder, evaluated
-/// fresh for every case.
+/// the parse `Result<(G, Invocation<Ctx>), Stop>` — what
+/// [`App::parse`](crate::App::parse) returns. A leading `app: <expr>;` header
+/// supplies the consumer's `App` builder, evaluated fresh for every case.
 ///
 /// ```
-/// # use hicli::{cli_test, App, Command, exit_code_for};
+/// # use hicli::{cli_test, App, Command, Stop};
 /// # use hicli::bpaf::{Parser, positional, pure};
 /// # struct Ctx;
 /// # fn create() -> Command<Ctx> {
@@ -96,9 +96,9 @@ macro_rules! app {
 ///         assert_eq!(invocation.path(), ["event", "create"]);
 ///     },
 ///     missing_name_usage: { event create x } => |r| {
-///         let e = r.unwrap_err();
-///         assert_eq!(exit_code_for(&e), 2);
-///         assert!(e.unwrap_stderr().contains("NAME"));
+///         let Err(Stop::Usage(e)) = r else { panic!("a usage error") };
+///         assert!(e.message().contains("NAME"));
+///         assert_eq!(e.command(), ["event", "create"]);
 ///     },
 /// }
 /// ```

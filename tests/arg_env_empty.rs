@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::str::FromStr;
 
 use hicli::bpaf::pure;
-use hicli::{app, cli, command, exit_code_for, App, Arg, Choice};
+use hicli::{app, cli, command, App, Arg, Choice, Stop};
 
 const ORIGIN: &str = "HICLI_ENV_EMPTY_ORIGIN";
 const NODE: &str = "HICLI_ENV_EMPTY_NODE";
@@ -97,8 +97,11 @@ fn handed(args: Vec<String>) -> Seen {
 /// `app <args…>`'s usage error, which must exit 2.
 fn error_of(args: Vec<String>) -> String {
     let e = app().parse(args).err().expect("a usage error");
-    assert_eq!(exit_code_for(&e), 2);
-    e.unwrap_stderr()
+    assert_eq!(e.exit_code(), 2);
+    match e {
+        Stop::Usage(e) => e.message(),
+        Stop::Output(o) => panic!("not a usage error: {o:?}"),
+    }
 }
 
 #[test]
