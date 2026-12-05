@@ -87,7 +87,7 @@ fn an_override_replaces_the_row_and_the_section_is_not_details() {
         help_of(cli! { list --help }),
         "List tracks\n\
          \n\
-         Usage: list [-s=FIELD]\n\
+         Usage: list [--sort=FIELD]\n\
          \n\
          Prints one track per line.\n\
          \n\
@@ -103,7 +103,7 @@ fn without_an_entry_the_row_is_the_types_help() {
         help_of(cli! { search --help }),
         "Search tracks\n\
          \n\
-         Usage: search [-s=FIELD]\n\
+         Usage: search [--sort=FIELD]\n\
          \n\
          Available options:\n\
          \x20   -s, --sort=FIELD  Sort the listing by this field [bpm, title]\n\

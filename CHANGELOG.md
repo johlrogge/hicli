@@ -7,6 +7,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Before 1.0, a minor version may carry breaking changes; they are listed under
 "Breaking" with what to change.
 
+## [Unreleased]
+
+## [0.8.1] — 2026-12-05
+
+### Fixed
+
+- An empty option value names its option once:
+  ``couldn't parse `--limit ""`: must be at least 1`` (was
+  ``… `--limit ""`: `--limit`: …``). bpaf already echoes the flag for an empty
+  value; a positional keeps its name (#32).
+
+### Changed
+
+- An `env = "VAR"` option treats an exported but empty variable as unset, as clap
+  does: `Option<T>` is `None`, a required option reports
+  ``expected `--origin=KIND`, pass `--help` for usage information``, and `--help`
+  shows no `[env:…]` line while the variable is empty. A typed `--origin=` is still
+  an error (#40, ADR-019 amendment).
+- The usage line spells an option or switch that has both names by its long name:
+  `[--sort=FIELD]`, `[--descending]` (was `[-s=FIELD]`, `[-d]`); the help row is
+  unchanged (#45).
+
+### Documentation
+
+- QUICKREF §4 has a `FromStr` whose `Err` is a `String` naming the value (#36); §2
+  explains `Failure::runtime` (exit 1) vs `Failure::usage` (exit 2) and
+  `Err("..".into())` (#42).
+
 ## [0.8.0] — 2026-12-04
 
 ### Changed
@@ -401,6 +429,7 @@ because snapshot tests of help pages need re-blessing.
 First release: help metadata and the doc comment's `# Examples` footer (ADR-008),
 completion scripts (ADR-009) and groups in files (ADR-010).
 
+[0.8.1]: https://github.com/johlrogge/hicli/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/johlrogge/hicli/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/johlrogge/hicli/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/johlrogge/hicli/compare/v0.5.0...v0.6.0

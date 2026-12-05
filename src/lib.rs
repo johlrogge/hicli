@@ -1047,8 +1047,9 @@ pub mod quick_reference {}
 pub mod __private {
     //! Named by `#[derive(Arg)]`'s spelled expansion only; not API.
     pub use crate::private::{
-        choice, choice_env, from_env, named, named_env, no_candidates, FieldFromOs, FieldFromStr,
-        FromStrOf, IsChoice, NotChoice, OsWordError, Probe, SelfFromOs, SelfFromStr,
+        choice, choice_option, env, long_usage, named, named_option, no_candidates, source,
+        switch_usage, FieldFromOs, FieldFromStr, FromStrOf, IsChoice, NotChoice, OsWordError,
+        Probe, SelfFromOs, SelfFromStr, Source,
     };
 }
 mod private;
@@ -1149,7 +1150,7 @@ pub use arg::{complete_dirs, complete_files, complete_with, Arg, ArgHelp, Candid
 /// | `long` / `long = "name"` | an option; a bare `long` is the ident in kebab-case (`SortBy` → `--sort-by`) |
 /// | `short = 'c'` | an option's short name, alone or with `long` |
 /// | `metavar = "M"` | an option's value name — required unless the value is a `bool`, which is a switch |
-/// | `env = "VAR"` | an option's environment fallback, shown in help as `[env:VAR: N/A]`; parsed and named like the option |
+/// | `env = "VAR"` | an option's environment fallback, shown in help as `[env:VAR: N/A]`; parsed and named like the option; an exported empty variable is unset |
 /// | `complete = f` / `files` / `dirs` | `f` is `fn(&str) -> Vec<Candidate>`, handed the raw word; `files`/`dirs` are the shell's own completion |
 ///
 /// These six keys are all there is: a key is added when our analysis of

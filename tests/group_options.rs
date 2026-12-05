@@ -260,6 +260,68 @@ fn the_groups_help_lists_its_commands_as_taking_the_options() {
     );
 }
 
+// --- options with both names (#45) ------------------------------------------------
+
+/// Delete without asking
+#[derive(Debug, Clone, PartialEq, Arg)]
+#[arg(long = "force", short = 'f')]
+pub struct Force(pub bool);
+
+/// Keep this many
+#[derive(Debug, Clone, PartialEq, Arg)]
+#[arg(long = "keep", short = 'k', metavar = "N")]
+pub struct Keep(pub Option<u32>);
+
+#[allow(missing_docs)]
+#[derive(Debug, Clone, PartialEq, Arg)]
+pub struct ArchiveOpts {
+    pub force: Force,
+    pub keep: Keep,
+}
+
+/// The archive
+#[group(args = ArchiveOpts)]
+pub mod archive {
+    use super::*;
+
+    /// List the archive
+    #[command]
+    pub fn list(ctx: &Ctx) {
+        let _ = ctx;
+    }
+
+    /// Empty the archive
+    #[command(curried)]
+    pub fn empty(o: ArchiveOpts, ctx: &Ctx) {
+        let _ = (o, ctx);
+    }
+}
+
+#[test]
+fn both_named_group_options_are_bracketed_once_by_their_long_names() {
+    let a = || -> App<(), Ctx> {
+        app! { globals: hicli::bpaf::pure(()), commands: [archive] }
+    };
+    let e = a()
+        .parse(cli! { archive -f list })
+        .err()
+        .expect("a usage error");
+    assert_eq!(exit_code_for(&e), 2);
+    assert_eq!(
+        e.unwrap_stderr(),
+        "`archive list` does not accept `[--force] [--keep=N]`"
+    );
+    let help = a()
+        .parse(cli! { archive --help })
+        .err()
+        .expect("help")
+        .unwrap_stdout();
+    assert!(
+        help.contains("Commands taking [--force] [--keep=N]:\n"),
+        "{help}"
+    );
+}
+
 #[test]
 fn a_commands_usage_line_names_the_options_after_the_group() {
     let help = help_of(cli! { library sync --help });
