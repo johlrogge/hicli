@@ -61,8 +61,12 @@ replacement. The essentials are split across these releases:
 - **0.8.1:** usage lines spell a both-named option or switch by its long name
   (#45), an empty option value names its flag once (#32), an empty `env`
   variable counts as unset (#40), and QUICKREF answers #36 and #42.
-- **0.9.0 (planned), "errors that answer themselves":** #34, #45 (heading part),
-  #15, #35, and the compile-time positionals-last check (#11).
+- **0.9.0, "errors that answer themselves":** `App::parse` returns a structured
+  `Stop`/`UsageError` (#34, ADR-021), every usage error ends with the reached
+  command's usage line, did-you-mean at every level (#15), `missing = "…"` hints
+  (#35), the compile-time positionals-last check (#11, ADR-022), and a lone
+  composed parameter drops its heading (#45, part 1).
+- **0.10 (planned), testing:** #43 and #14; consider #44 (mikado-test) there.
 - **Unscheduled:** owned command names (#10), globals-aware completion (#13),
   and the nice-to-haves #14, #16–#18.
 
@@ -87,6 +91,12 @@ replacement. The essentials are split across these releases:
 ## Done
 
 <!-- Completed milestones -->
+
+- 0.9.0, errors that answer themselves (ADR-021, ADR-022, 2026-12-05, #11 #15
+  #34 #35 #45): a structured `Stop`/`UsageError` from `App::parse`, a usage line
+  on every usage error, did-you-mean in every group, `missing = "…"` hints,
+  positional-before-option as a compile error, no heading for a lone composed
+  parameter
 
 - 0.8.1, usage and empty values (2026-12-05, #32 #36 #40 #42 #45): usage lines
   spell both-named options long (`[--sort=FIELD]`, `[--descending]`), an empty

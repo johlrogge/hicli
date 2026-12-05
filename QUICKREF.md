@@ -8,7 +8,7 @@ version is `README.md`; the design is in `docs/adr/`.
 
 ```toml
 [dependencies]
-hicli = "0.8"   # that is all: no bpaf line needed
+hicli = "0.9"   # that is all: no bpaf line needed
 ```
 
 ```rust,no_run

@@ -1,6 +1,6 @@
 # hicli
 
-> New to hicli, or an agent? Read [QUICKREF.md](QUICKREF.md) first, about 540 lines.
+> New to hicli, or an agent? Read [QUICKREF.md](QUICKREF.md) first, about 660 lines.
 > It is also on [docs.rs](https://docs.rs/hicli/latest/hicli/quick_reference/index.html).
 
 **Write a subcommand as a documented function. hicli adds the command line.**
@@ -15,9 +15,9 @@ in-process, without spawning a binary.
 [![crates.io](https://img.shields.io/crates/v/hicli.svg)](https://crates.io/crates/hicli)
 [![docs.rs](https://docs.rs/hicli/badge.svg)](https://docs.rs/hicli)
 
-> 0.8.1, pre-1.0: a minor version may break things. Every break is listed in
-> [`CHANGELOG.md`](CHANGELOG.md); 0.8 breaks nothing, and
-> [Upgrading from 0.6](#upgrading-from-06) covers 0.7's. MSRV: Rust 1.99.
+> 0.9.0, pre-1.0: a minor version may break things. Every break is listed in
+> [`CHANGELOG.md`](CHANGELOG.md); [Upgrading from 0.8](#upgrading-from-08) covers
+> 0.9's and [Upgrading from 0.6](#upgrading-from-06) 0.7's. MSRV: Rust 1.99.
 
 ## Quick start
 
@@ -27,7 +27,7 @@ First, three commands and a global option:
 
 ```toml
 [dependencies]
-hicli = "0.8"
+hicli = "0.9"
 ```
 
 ```rust
@@ -304,6 +304,7 @@ The keys are:
 | `long = "apply"`, `short = 'y'` | an option, `--apply` or `-y`, alone or together |
 | `metavar = "DAYS"` | an option's value, shown as `--added=DAYS`; required unless the value is a `bool` |
 | `env = "PLAYR_NODE"` | an option's environment fallback, shown in help |
+| `missing = "give a name"` | a line printed after bpaf's "expected …" when this argument is missing, before the usage line; a string literal, required arguments only |
 | `complete = f`, `files`, `dirs` | completion (see [Shell completion](#shell-completion)) |
 
 A bare `positional` or `long` is named after the type: `SortBy` becomes `SORT-BY`
@@ -1063,7 +1064,7 @@ bold, metavariables underlined, and `Error: ` in bold red. It needs both stdout 
 stderr to be terminals, so `playr --help | less` and `playr --help 2>/dev/null` print
 plain text. `NO_COLOR=1` turns colour off and `FORCE_COLOR=1` forces it on; there is
 no `--color` flag. To never print colour, depend on
-`hicli = { version = "0.8", default-features = false }`. For bright colours, add
+`hicli = { version = "0.9", default-features = false }`. For bright colours, add
 `bpaf = { version = "0.9", features = ["bright-color"] }`. `App::parse` and the
 snapshot tests built on it always get plain text without the `Error: ` prefix. See
 [ADR-015](docs/adr/015-coloured-output-through-print-message.md).
@@ -1237,7 +1238,7 @@ mod tests {
     - `#[group(ctx = T)]` names a group's context. Without it, the group takes the
       first `&T` among its commands, and a command with no `&T` is generic over `Ctx`.
     - `#[arg(positional = "…", long = "…", short = '…', metavar = "…", env = "…",
-      complete = …)]` on an argument type, never on a field, and
+      missing = "…", complete = …)]` on an argument type, never on a field, and
       `#[choice(name = "…")]` on a `Choice` variant.
     - A doc comment's `# Examples` and `# Arguments` sections.
 11. **A bare name in `commands!` names a handle.** A local `Command` value must be
@@ -1253,6 +1254,26 @@ mod tests {
     - A `--` right after the external's name is eaten by bpaf; the binary only sees
       the words after it.
     - See `ExternalCommand` on [docs.rs](https://docs.rs/hicli) for the rest.
+
+## Upgrading from 0.8
+
+Most code builds unchanged. Check these:
+
+- **`App::parse` returns `Stop`, not bpaf's `ParseFailure`.** `Stop::Usage(UsageError)`
+  is a usage error, `Stop::Output(..)` is `--help`, `--version` or completion.
+  `exit_code_for(&e)` on its error becomes `e.exit_code()`; `unwrap_stderr()` and
+  `unwrap_stdout()` still work; `e.into_bpaf()` gives bpaf's failure back.
+  `App::into_parser` and `exit_code_for` stay raw bpaf.
+- **A usage error ends with the reached command's usage line**, after a blank line.
+  An exact `unwrap_stderr()` assertion gains it; assert `e.message()` for bpaf's
+  sentence alone.
+- **A positional before an option** in a command's parameters or a composed struct's
+  fields is now a compile error where it was a panic in `--help`. Move the option
+  first.
+- **A command whose only parameter is a composed struct** has no heading for it in
+  `--help`: its rows join `-h, --help` under "Available options:".
+
+The full list is in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Upgrading from 0.6
 

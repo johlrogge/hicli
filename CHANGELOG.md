@@ -9,6 +9,8 @@ Before 1.0, a minor version may carry breaking changes; they are listed under
 
 ## [Unreleased]
 
+## [0.9.0] — 2026-12-05
+
 ### Breaking
 
 - `App::parse` returns `Result<(G, Invocation<Ctx>), Stop>` instead of bpaf's
@@ -520,6 +522,7 @@ because snapshot tests of help pages need re-blessing.
 First release: help metadata and the doc comment's `# Examples` footer (ADR-008),
 completion scripts (ADR-009) and groups in files (ADR-010).
 
+[0.9.0]: https://github.com/johlrogge/hicli/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/johlrogge/hicli/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/johlrogge/hicli/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/johlrogge/hicli/compare/v0.6.0...v0.7.0
