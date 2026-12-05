@@ -58,9 +58,13 @@ replacement. The essentials are split across these releases:
   name, with its commands under `Commands taking [..]:` and errors that name the
   group; plus docs on the honest trade-offs of coming from clap and on the newtype
   making illegal states unrepresentable.
-- **Unscheduled:** owned command names (#10), the
-  positionals-last check (#11), globals-aware completion (#13), and the
-  nice-to-haves #14–#18.
+- **0.8.1:** usage lines spell a both-named option or switch by its long name
+  (#45), an empty option value names its flag once (#32), an empty `env`
+  variable counts as unset (#40), and QUICKREF answers #36 and #42.
+- **0.9.0 (planned), "errors that answer themselves":** #34, #45 (heading part),
+  #15, #35, and the compile-time positionals-last check (#11).
+- **Unscheduled:** owned command names (#10), globals-aware completion (#13),
+  and the nice-to-haves #14, #16–#18.
 
 ## Backlog
 
@@ -83,6 +87,10 @@ replacement. The essentials are split across these releases:
 ## Done
 
 <!-- Completed milestones -->
+
+- 0.8.1, usage and empty values (2026-12-05, #32 #36 #40 #42 #45): usage lines
+  spell both-named options long (`[--sort=FIELD]`, `[--descending]`), an empty
+  option value names its flag once, an empty `env` variable is unset
 
 - 0.8.0, a group can take options (ADR-020, 2026-12-04): an options-only
   `#[group(args = T)]` as clap's per-subcommand `global = true`, with its own help
