@@ -373,7 +373,9 @@ fn main() {
 }
 ```
 
-A command takes a composed struct as one parameter (`fn export(a: ExportArgs)`). A
+A command takes a composed struct as one parameter (`fn export(a: ExportArgs)`). As its
+only parameter, the struct's heading is dropped and its rows join `-h, --help` under
+"Available options:"; beside other parameters it keeps the heading. A
 fallback is an `Option` defaulted in `mk_ctx`. clap: `#[command(flatten)]` is a composed
 struct; `global = true` is `globals:`.
 
@@ -490,9 +492,38 @@ assert_eq!(invocation.path(), ["set-output"]);
    (`Filters` writes `filters()`). A `#[command] fn filters` in the same module is E0428,
    "the name `filters` is defined multiple times". Name types for what they carry
    (`FilterArgs`), not for a command.
-2. **Positionals last**, in a command's parameters and a struct's fields. A debug build
-   panics the first time the app runs; a release build when `--help` renders. Flags can
-   still go anywhere on the command line.
+2. **Positionals last**, in a command's parameters and a struct's fields. For types
+   `#[derive(Arg)]` spelled or composed it is a compile error, at the one to move:
+
+   ```text
+   fn create(name: Name, force: Force, ctx: &Ctx) {}
+   // error[E0080]: evaluation panicked: `force: Force` is an option, but it comes after
+   // `name: Name`, which takes a positional: bpaf reads a command's options before its
+   // positionals, so move `force` before `name`
+   ```
+
+   A hand-written or `#[derive(Bpaf)]` type claims nothing: a debug build panics the
+   first time the app runs, a release build when `--help` renders. Flags can still go
+   anywhere on the command line.
+
+   ```compile_fail
+   # use hicli::{command, Arg};
+   # struct Ctx;
+   /// The event's name
+   #[derive(Debug, Clone, Arg)]
+   #[arg(positional = "NAME")]
+   pub struct Name(pub String);
+
+   /// Overwrite an existing event
+   #[derive(Debug, Clone, Arg)]
+   #[arg(long, short = 'f')]
+   pub struct Force(pub bool);
+
+   /// create an event
+   #[command]
+   fn create(name: Name, force: Force, ctx: &Ctx) {}
+   # fn main() {}
+   ```
 3. **`missing_docs` on composed structs.** A struct doc is a heading and a field doc an
    override, so an undocumented one is deliberate: `#[allow(missing_docs)]` on them. A
    command, group or spelled type with no doc comment is a compile error.

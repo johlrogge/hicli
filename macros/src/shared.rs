@@ -672,6 +672,76 @@ pub(crate) fn not_already_optional(inner: &Type) -> proc_macro2::TokenStream {
     }
 }
 
+/// Where an argument sits, for an order assertion's message.
+#[derive(Clone, Copy)]
+pub(crate) enum Place {
+    /// A command's parameter.
+    Parameter,
+    /// A composed struct's field.
+    Field,
+}
+
+/// One parsed argument as an order assertion sees it: the name it was
+/// declared under and its type as written (an `Option<T>` included).
+pub(crate) struct Declared<'a> {
+    /// The parameter's or field's name.
+    pub(crate) name: &'a Ident,
+    /// Its type, as written.
+    pub(crate) ty: &'a Type,
+}
+
+/// The item-level assertions that every argument claiming a positional comes
+/// after every argument claiming an option (ADR-022): one per pair
+/// `earlier < later`, spanned at the later one's type, which is the one to
+/// move. `Option` is looked through; a type that claims nothing (a
+/// hand-written impl) is never flagged.
+pub(crate) fn order_checks(
+    declared: &[Declared<'_>],
+    place: Place,
+) -> Vec<proc_macro2::TokenStream> {
+    let mut checks = Vec::new();
+    for (j, later) in declared.iter().enumerate() {
+        for earlier in &declared[..j] {
+            checks.push(order_check(earlier, later, place));
+        }
+    }
+    checks
+}
+
+/// The text of the assertion `earlier` before `later` raises.
+pub(crate) fn order_message(earlier: &Declared<'_>, later: &Declared<'_>, place: Place) -> String {
+    let (pi, ti) = (earlier.name.unraw(), type_text(earlier.ty));
+    let (pj, tj) = (later.name.unraw(), type_text(later.ty));
+    match place {
+        Place::Parameter => format!(
+            "`{pj}: {tj}` is an option, but it comes after `{pi}: {ti}`, which takes a \
+             positional: bpaf reads a command's options before its positionals, so move `{pj}` \
+             before `{pi}`"
+        ),
+        Place::Field => format!(
+            "field `{pj}: {tj}` is an option, but it comes after field `{pi}: {ti}`, which takes \
+             a positional: bpaf reads options before positionals, so move field `{pj}` before \
+             field `{pi}`"
+        ),
+    }
+}
+
+/// One order assertion: `earlier` claims no positional, or `later` no option.
+fn order_check(
+    earlier: &Declared<'_>,
+    later: &Declared<'_>,
+    place: Place,
+) -> proc_macro2::TokenStream {
+    let message = order_message(earlier, later, place);
+    let ti = option_inner(earlier.ty).unwrap_or(earlier.ty);
+    let tj = option_inner(later.ty).unwrap_or(later.ty);
+    let positional = qualified(ti, quote::quote!(::hicli::Arg), quote::quote!(__POSITIONAL));
+    let named = qualified(tj, quote::quote!(::hicli::Arg), quote::quote!(__NAMED));
+    quote::quote_spanned! {tj.span()=>
+        const _: () = ::core::assert!(!(#positional && #named), #message);
+    }
+}
+
 /// `EventRef` -> `event_ref`: the name `#[derive(Bpaf)]` gives a type's parser
 /// constructor.
 pub(crate) fn snake_case(ident: &Ident) -> Ident {

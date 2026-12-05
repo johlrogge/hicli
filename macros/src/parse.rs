@@ -205,6 +205,9 @@ pub(crate) struct CommandFn {
     pub(crate) helps: Vec<Option<String>>,
     /// The closure binding for each of those parameters, in declaration order.
     pub(crate) bindings: Vec<Ident>,
+    /// The name each of those parameters was declared under — what an order
+    /// assertion's message names (ADR-022).
+    pub(crate) names: Vec<Ident>,
     /// The original parameter order, for the call into the function.
     pub(crate) slots: Vec<Slot>,
     /// The context type `T` of the single `&T` parameter, if there is one.
@@ -282,6 +285,7 @@ impl CommandFn {
             arg_tys: params.arg_tys,
             helps,
             bindings: params.bindings,
+            names: params.names,
             slots: params.slots,
             ctx_ty: params.ctx_ty,
             item,
