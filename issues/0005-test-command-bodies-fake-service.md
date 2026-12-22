@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 ---
 
 # Document testing a `#[command]` body against a fake service
