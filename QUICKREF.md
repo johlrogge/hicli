@@ -575,6 +575,72 @@ assert_eq!(
   `app().complete(cli! { sort "" })` returns what the shell would offer;
   `invocation.run(&ctx)` runs the selected command against a context you built.
 
+### A command end to end against a fake backend
+
+The context is yours (ADR-014): let it own the backend and the writer, and a test swaps
+both. The command never calls `println!`, so its output is assertable in-process; hicli
+prints only its own help and errors.
+
+```rust
+# use hicli::{app, cli, command, App, Failure};
+# use hicli::bpaf::pure;
+# use std::{cell::RefCell, io::Write, rc::Rc};
+/// What the tracks come from: a server in `main`, a fake in a test
+pub trait Tracks { fn list(&self) -> Result<Vec<String>, String>; }
+
+pub struct Ctx { tracks: Box<dyn Tracks>, out: RefCell<Box<dyn Write>> }
+
+/// List the tracks, one a line
+#[command]
+fn ls(ctx: &Ctx) -> Result<(), Failure> {
+    let mut out = ctx.out.borrow_mut();
+    for track in ctx.tracks.list()? {
+        writeln!(out, "{track}")?;
+    }
+    Ok(())
+}
+
+fn app() -> App<(), Ctx> { app! { globals: pure(()), commands: [ls] } }
+
+/// A writer the test keeps a handle on
+#[derive(Clone, Default)]
+struct Shared(Rc<RefCell<Vec<u8>>>);
+impl Write for Shared {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> { self.0.borrow_mut().write(b) }
+    fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+}
+
+struct TwoTracks;
+impl Tracks for TwoTracks {
+    fn list(&self) -> Result<Vec<String>, String> { Ok(vec!["a".into(), "b".into()]) }
+}
+struct Down;
+impl Tracks for Down {
+    fn list(&self) -> Result<Vec<String>, String> { Err("server unreachable".into()) }
+}
+
+fn ctx(tracks: impl Tracks + 'static, out: &Shared) -> Ctx {
+    Ctx { tracks: Box::new(tracks), out: RefCell::new(Box::new(out.clone())) }
+}
+
+# fn main() {
+let out = Shared::default();
+let c = ctx(TwoTracks, &out);
+assert_eq!(app().run_with_args(cli! { ls }, move |_| Ok(c)), 0);
+assert_eq!(*out.0.borrow(), b"a\nb\n");
+
+let c = ctx(Down, &Shared::default());
+assert_eq!(app().run_with_args(cli! { ls }, move |_| Ok(c)), 1);
+
+// The failure's message: run the parsed invocation yourself.
+let (_globals, inv) = app().parse(cli! { ls }).unwrap();
+let Err(f) = inv.run(&ctx(Down, &Shared::default())) else { panic!("a failure") };
+assert_eq!(f.message(), "server unreachable");
+# }
+```
+
+In `main`, `out` is `RefCell::new(Box::new(std::io::stdout()))` and `tracks` the real client.
+
 ## 11. Gotchas
 
 1. **Constructor name clash.** `#[derive(Arg)]` writes a snake_case fn beside the type
