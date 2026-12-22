@@ -12,6 +12,12 @@ build:
 test:
     cargo test --workspace
 
+# The plan: the goal tree, what is done and what to work on next.
+# `just spec --emit goals`, `just spec --emit mermaid`.
+[group: 'dev']
+spec *args:
+    cargo test --test spec -- {{ args }}
+
 [group: 'qa']
 clippy:
     cargo clippy --workspace --all-targets -- -D warnings
