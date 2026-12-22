@@ -1548,3 +1548,28 @@ fn monochrome_wraps_at_a_hundred_columns() {
     let widest = mono.lines().map(str::len).max().unwrap_or(0);
     assert!(widest <= 100 && widest > 95, "{mono}");
 }
+
+// --- V-S1: an env option's help line (ADR-019 §5, #7) -------------------------
+//
+// bpaf reads the process environment itself, when it parses and when it
+// renders help, so the `[env:…]` line is bpaf's. Unset, it says `N/A`: what a
+// test asserts to see the wiring without `set_var` (QUICKREF §10). The set
+// form, `[env:VAR = "v"]`, needs `set_var`, which races every other test in a
+// binary: it is pinned alone, in `tests/bpaf_contract_env.rs`.
+
+#[test]
+fn v_s1_an_unset_env_option_says_not_available_in_help() {
+    let p = long("node")
+        .env("HICLI_BPAF_CONTRACT_ENV_UNSET")
+        .help("the node")
+        .argument::<String>("HOST")
+        .to_options();
+    assert_eq!(
+        show(p, &["--help"]),
+        "STDOUT:\nUsage: --node=HOST\n\n\
+         Available options:\n        \
+         --node=HOST  the node\n                     \
+         [env:HICLI_BPAF_CONTRACT_ENV_UNSET: N/A]\n    \
+         -h, --help       Prints help information\n"
+    );
+}
