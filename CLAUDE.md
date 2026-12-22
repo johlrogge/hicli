@@ -125,7 +125,7 @@ words and today's names. What follows is the standing summary (the why is in
   (`fallback`/`default`, `some`, …),
   tuple-struct composition, `Vec<T>` of an argument type, an override for a
   composite's heading, `Option` for a curried parameter or a group's `args`,
-  `#[arg(parser = …)]`, completion masks, globals-aware completion, a const
+  `#[arg(parser = …)]`, completion masks, a const
   path for `missing`, a `{command}` placeholder,
   the general #45 rule (drop a composite's heading whenever no other parameter
   has options), public ordering consts for hand-written impls.
