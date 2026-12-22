@@ -46,9 +46,11 @@ Rules:
 3. **Publish `hicli-macros` first.** `hicli` cannot be packaged until its exact
    pin resolves against the crates.io index. `just publish-dry` runs
    `cargo publish --dry-run --workspace`, which orders the two correctly and verifies
-   `hicli` against the *locally* packaged macro crate; the real publish is
-   `cargo publish --workspace` (or the two `-p` runs by hand, macros first, waiting for
-   the index in between).
+   `hicli` against the *locally* packaged macro crate. The real publish is two
+   runs, macros first: `cargo publish -p hicli-macros`, wait until crates.io's index
+   has it, then `cargo publish -p hicli`. **A plain `cargo publish` in the root
+   publishes only `hicli`, which fails while `hicli-macros` X.Y.Z is not on the
+   index yet** (it did for 0.10.0; nothing was uploaded).
 4. **Name-check both crates before the first release.** `hicli` *and*
    `hicli-macros` must be free on crates.io — a taken macro-crate name blocks the
    release just as hard as a taken runtime-crate name. Check both at
@@ -125,8 +127,10 @@ release checklist, stop before the push, and show me the result."*
 
 7. **Operator** — push to remote and publish
    ```
-   git push origin master develop --tags
-   cargo publish --workspace      # hicli-macros first, then hicli
+   git push origin master develop
+   git push origin v0.x.0
+   cargo publish -p hicli-macros  # first; wait until crates.io's index has it
+   cargo publish -p hicli         # never a plain `cargo publish` in the root
    ```
 
 ## Hotfix Checklist
