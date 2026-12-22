@@ -95,6 +95,8 @@ return `bpaf`'s `ParseFailure`, which `unwrap_stderr`/`unwrap_stdout` render
 monochrome and without the `Error: ` prefix. Snapshot tests are the same in
 every environment and with every feature set. `App::run_with_args` prints
 exactly what `run` prints, colour included, and returns only the code.
+(Amended by [ADR-023](023-a-run-ends-in-a-value.md): `App::run_captured`
+returns that output, monochrome.)
 
 ### 6. No `--color` flag
 

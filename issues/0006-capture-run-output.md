@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 ---
 
 # Capture hicli's own stdout/stderr in run-level tests

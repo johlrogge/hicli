@@ -1531,3 +1531,20 @@ fn e_s1_an_alternation_names_two_items_then_or_more() {
         "STDERR: expected `--a=A`, `--b=B`, or more, pass `--help` for usage information"
     );
 }
+
+// --- ADR-023: a captured run is what is printed -------------------------------
+//
+// A fact about bpaf alone: `Doc::monochrome`, what `App::run_captured`
+// renders with, wraps at 100 columns (bpaf's `MAX_WIDTH`). Not a duplicate of
+// `bpaf_text`'s unit test, which pins that hicli's `help::WIDTH` agrees with
+// whatever this width is: this one says *which* width bpaf chose, so an
+// upgrade that changes it is read here, as every answer in this file is.
+
+#[test]
+fn monochrome_wraps_at_a_hundred_columns() {
+    let doc = Doc::from(["word"; 40].join(" ").as_str());
+    let mono = doc.monochrome(true);
+    assert_eq!(mono, format!("{doc:100}"));
+    let widest = mono.lines().map(str::len).max().unwrap_or(0);
+    assert!(widest <= 100 && widest > 95, "{mono}");
+}

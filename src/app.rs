@@ -2,6 +2,7 @@
 
 use crate::bpaf_text::BpafMessage;
 use crate::command::{alternative, Command, IntoCommand, Mount, Trail};
+use crate::ending::{Captured, Ending};
 use crate::help::{self, usage_line};
 use crate::invocation::Invocation;
 use crate::outcome::{Failure, Success};
@@ -417,12 +418,11 @@ impl<G: 'static, Ctx: 'static> App<G, Ctx> {
     /// `args` is the argument vector **without** the program name, matching
     /// `std::env::args().skip(1)`.
     ///
-    /// Only the returned code is assertable: help, usage errors and a
-    /// [`Failure`]'s message still go to the process's real stdout/stderr —
-    /// printed exactly as [`App::run`] prints them, `Error: ` prefix and
-    /// colour included — which this method does not capture or redirect.
-    /// Assert rendered text through [`App::parse`] (which returns the
-    /// [`Stop`] instead of printing it, plain).
+    /// Help, usage errors and a [`Failure`]'s message go to the process's
+    /// real stdout/stderr — printed exactly as [`App::run`] prints them,
+    /// `Error: ` prefix and colour included. To assert that text, run the
+    /// same arguments through [`App::run_captured`], which returns it instead
+    /// of printing it, plain; [`App::parse`] returns a parse's [`Stop`].
     ///
     /// ```
     /// # use hicli::{App, cli};
@@ -452,6 +452,68 @@ impl<G: 'static, Ctx: 'static> App<G, Ctx> {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
+        self.end(args, mk_ctx).print()
+    }
+
+    /// Run the app against an explicit argument vector, and return what it
+    /// printed instead of printing it, with the exit code (ADR-023).
+    ///
+    /// The same run as [`App::run_with_args`], ending in a [`Captured`]: its
+    /// [`stdout`](Captured::stdout) and [`stderr`](Captured::stderr) are
+    /// byte for byte what [`App::run`] writes to a pipe — help and
+    /// `--version`, a usage error, a command's [`Failure`] with its usage
+    /// line, a context's failure, the `Error: ` prefix — never coloured, and
+    /// its [`code`](Captured::code) is the exit code.
+    ///
+    /// Only what hicli prints is captured. A command's own output is the
+    /// command's: have the context own its writer, and read that (QUICKREF
+    /// §10, *A command end to end against a fake backend*).
+    ///
+    /// ```
+    /// # use hicli::{App, Failure, cli};
+    /// # use hicli::bpaf::pure;
+    /// # fn app() -> App<(), ()> {
+    /// #     App::new(pure(())).bin_name("playr").command(hicli::command(
+    /// #         "empty",
+    /// #         "empty the archive",
+    /// #         pure(()),
+    /// #         |(), _: &()| Err::<(), _>(Failure::usage("pass --yes to confirm")),
+    /// #     ))
+    /// # }
+    /// let out = app().run_captured(cli! { empty }, |_| Ok(()));
+    /// assert_eq!(out.code(), 2);
+    /// assert_eq!(out.stderr(), "Error: pass --yes to confirm\n\nUsage: playr empty\n");
+    /// assert_eq!(out.stdout(), "");
+    ///
+    /// let out = app().run_captured(cli! { --help }, |_| Ok(()));
+    /// assert_eq!(out.code(), 0);
+    /// assert!(out.stdout().starts_with("Usage: playr COMMAND ..."));
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Folds the same tree [`App::into_parser`] does, so it panics if no
+    /// command was registered.
+    pub fn run_captured<I, S>(
+        self,
+        args: I,
+        mk_ctx: impl FnOnce(G) -> Result<Ctx, Failure>,
+    ) -> Captured
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.end(args, mk_ctx).capture()
+    }
+
+    /// The whole run up to what it prints: parse, explain a usage error,
+    /// `mk_ctx`, dispatch, and the [`Ending`] the outcome is. Nothing here
+    /// prints but the command itself; hicli's output is [`Ending::print`]'s.
+    fn end<I, S>(self, args: I, mk_ctx: impl FnOnce(G) -> Result<Ctx, Failure>) -> Ending
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
         let args: Vec<String> = args.into_iter().map(Into::into).collect();
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
         let (explainer, parser) = self.fold();
@@ -461,16 +523,12 @@ impl<G: 'static, Ctx: 'static> App<G, Ctx> {
         let hints = private::take_hints();
         match result {
             Ok((globals, invocation)) => match mk_ctx(globals) {
-                Ok(ctx) => explainer.report_outcome(invocation.run(&ctx)),
+                Ok(ctx) => explainer.ending(invocation.run(&ctx)),
                 // The context failed before any command ran: there is no
                 // command's usage line to show.
-                Err(e) => report_outcome(Err(e)),
+                Err(e) => ending(Err(e)),
             },
-            Err(failure) => {
-                let stop = explainer.explain(failure, &args, &hints);
-                stop.print();
-                stop.exit_code()
-            }
+            Err(failure) => Ending::stop(explainer.explain(failure, &args, &hints)),
         }
     }
 }
@@ -523,21 +581,16 @@ impl Explainer {
         Stop::Usage(UsageError::new(f, hints, suggestion, command, usage))
     }
 
-    /// Print a command's outcome and return its process exit code. A
-    /// [`Failure::Usage`] is printed as a usage error of the command that
-    /// returned it (ADR-021 §6): its message, a blank line, the command's
-    /// usage line.
-    fn report_outcome(&self, outcome: Result<Success, Failure>) -> u8 {
+    /// How a command's outcome ends the run. A [`Failure::Usage`] ends as a
+    /// usage error of the command that returned it (ADR-021 §6): its
+    /// message, a blank line, the command's usage line.
+    fn ending(&self, outcome: Result<Success, Failure>) -> Ending {
         match outcome {
             Err(Failure::Usage(message)) => match self.usage_failure(&message) {
-                Some(e) => {
-                    let stop = Stop::Usage(e);
-                    stop.print();
-                    stop.exit_code()
-                }
-                None => report_outcome(Err(Failure::Usage(message))),
+                Some(e) => Ending::stop(Stop::Usage(e)),
+                None => ending(Err(Failure::Usage(message))),
             },
-            outcome => report_outcome(outcome),
+            outcome => ending(outcome),
         }
     }
 
@@ -645,7 +698,7 @@ pub fn exit_code_for(f: &ParseFailure) -> u8 {
     }
 }
 
-/// Print a command's outcome and return its process exit code.
+/// How a command's outcome ends the run, with no command's usage line.
 ///
 /// A [`Failure`]'s message goes to stderr the way a usage error does —
 /// through `bpaf`'s `print_message`, so it reads `Error: <message>`, coloured
@@ -654,13 +707,10 @@ pub fn exit_code_for(f: &ParseFailure) -> u8 {
 /// by a command that has already said whatever there was to say (an external
 /// subcommand's child writes its own stdout/stderr), so anything hicli added
 /// would be noise.
-fn report_outcome(outcome: Result<Success, Failure>) -> u8 {
+fn ending(outcome: Result<Success, Failure>) -> Ending {
     match outcome {
-        Ok(s) => s.get(),
-        Err(e) => {
-            ParseFailure::Stderr(help::verbatim(e.message())).print_message(help::WIDTH);
-            e.code()
-        }
+        Ok(s) => Ending::Quiet(s.get()),
+        Err(e) => Ending::failure(&e),
     }
 }
 
@@ -962,13 +1012,18 @@ mod tests {
     }
 
     #[test]
-    fn report_outcome_returns_the_exit_code() {
-        // That a `Success` is *silent* is structural — it has no message to
-        // print; here only the returned code is asserted.
-        assert_eq!(report_outcome(Ok(Success::OK)), 0);
-        assert_eq!(report_outcome(Ok(Success::code(7))), 7);
-        assert_eq!(report_outcome(Err(Failure::usage("u"))), 2);
-        assert_eq!(report_outcome(Err(Failure::runtime("boom"))), 1);
+    fn an_outcome_ends_with_its_exit_code_and_message() {
+        let end = |o| {
+            let c = ending(o).capture();
+            (c.code(), c.stdout().to_string(), c.stderr().to_string())
+        };
+        let quiet = |code| (code, String::new(), String::new());
+        assert_eq!(end(Ok(Success::OK)), quiet(0));
+        assert_eq!(end(Ok(Success::code(7))), quiet(7));
+        let usage = (2, String::new(), "Error: u\n".to_string());
+        assert_eq!(end(Err(Failure::usage("u"))), usage);
+        let runtime = (1, String::new(), "Error: boom\n".to_string());
+        assert_eq!(end(Err(Failure::runtime("boom"))), runtime);
     }
 
     /// bpaf's rule — every positional after every option — is only checked
@@ -1064,11 +1119,12 @@ mod tests {
     }
 
     #[test]
-    fn report_outcome_after_a_parse_returns_the_exit_code() {
+    fn an_outcome_after_a_parse_ends_with_its_exit_code() {
         let ex = explainer(&["status"]);
-        assert_eq!(ex.report_outcome(Err(Failure::usage("u"))), 2);
-        assert_eq!(ex.report_outcome(Err(Failure::runtime("boom"))), 1);
-        assert_eq!(ex.report_outcome(Ok(Success::code(3))), 3);
+        assert_eq!(ex.ending(Err(Failure::usage("u"))).capture().code(), 2);
+        assert_eq!(ex.ending(Err(Failure::runtime("boom"))).capture().code(), 1);
+        let c = ex.ending(Ok(Success::code(3))).capture();
+        assert_eq!((c.code(), c.stdout(), c.stderr()), (3, "", ""));
     }
 
     /// D4 (ADR-021 §6): a command's `Failure::Usage` is printed as a usage
