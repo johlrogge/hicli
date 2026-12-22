@@ -18,6 +18,15 @@ Before 1.0, a minor version may carry breaking changes; they are listed under
   argument was left out, did not parse, or comes after the word. Every parse
   starts with nothing recorded and forgets it all at its end, so nothing leaks
   between parses (#13, #47).
+- A spelled `complete = f` may take `fn(&str, Option<&D>) -> Vec<Candidate>` to
+  read an earlier argument `D`: every spelled and composed `#[derive(Arg)]` type
+  that is `Clone` records its value as it parses, so `--node prod play <TAB>`
+  completes against `prod`, and a whole composed `Globals` is readable too. A
+  type that is not `Clone` records nothing and still compiles; bpaf-mode types
+  record nothing. A completer of neither shape is one error at `f` that says
+  what each parameter must be (#13, #47, ADR-024). Residual risk: `complete = f`
+  naming a generic function may no longer infer its type arguments, as `f` is
+  now matched against two shapes.
 
 ## [0.10.0] — 2026-12-22
 
