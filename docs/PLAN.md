@@ -320,7 +320,8 @@ pub fn completion_script(shell: Shell, bin: &str) -> String;
     a `#[derive(Choice)]` enum. hicli writes the bpaf chain (`::hicli::bpaf::…` paths
     only, so no direct `bpaf` dependency), the type's doc comment's **first
     paragraph** is its help row, `complete = f` is `fn(&str)` and is handed the
-    raw word, a `Choice` inside completes automatically and appends its names to
+    raw word — or `fn(&str, Option<&D>)`, also handed the argument type `D` parsed
+    before it (ADR-024), a `Choice` inside completes automatically and appends its names to
     the help row (`What to sort by [bpm, title, artist]`; an autoref probe in
     `hicli::__private`), and the type implements `ArgHelp`, so a command's
     `# Arguments` entry can replace the row. A word is parsed by the type's own
@@ -691,10 +692,7 @@ guards, … — such a type stays in bpaf mode); a const path or a `{command}` p
 override for a composite's heading (ADR-019); `Option` for a curried parameter or a group's
 `args` (ADR-019); an `# Arguments` override on a `#[command(default)]`; `#[arg(parser = …)]` for a
 type whose `bpaf` constructor was renamed (a three-line hand-written impl covers it); completion
-masks on the shell shorthands (`complete = files("*.toml")`); globals-aware completion (a
-completer sees only its own word or parsed value, never `--home` — pre-parsing the globals leniently in
-completion mode needs a type-erased process-global stash with a runtime-fallible downcast, which
-hicli cannot synthesise); a usage-line override; deprecated-name warnings (an alias that prints
+masks on the shell shorthands (`complete = files("*.toml")`); a usage-line override; deprecated-name warnings (an alias that prints
 a hint); visible aliases (`list, ls` in the command list); elvish completion — all deferred
 until our analysis of real consumer code shows they remove redundancy or improve
 expressiveness or consistency, not built ahead of that evidence.

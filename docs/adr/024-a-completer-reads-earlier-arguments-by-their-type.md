@@ -52,4 +52,18 @@ completer names needs no guess, so the lookup cannot fail: it is the value or
   Accepted, as for ADR-021's hints: the completer still answers, and a wrong
   guess costs one TAB.
 - `complete = f` naming a generic function may no longer infer its type
-  arguments, since `f` is now matched against two shapes.
+  arguments, since `f` is now matched against two shapes. A breaking change:
+  give the completer a concrete signature.
+- Recording costs a clone. Every `Clone` derived type clones its value each
+  time it parses — on every parse, a run included, not only when completing;
+  a composite's fields are cloned twice, as themselves and inside the
+  composite. The clones live until the parse ends. The opt-out is not
+  deriving `Clone`.
+- Values are held as `Rc<dyn Any>` and cloned out before a completer runs,
+  and a replaced or forgotten value is dropped after the record is released:
+  nothing is borrowed while user code runs, so a completer may parse.
+- An App's parser mounted as a command of another App is part of the outer
+  parse: only the outermost evaluation starts with nothing recorded (a depth
+  count beside the record), so the inner completers see the outer globals. An
+  App parsed or completed from inside a completer is a parse of its own: it
+  sets the outer values aside and gives them back.
