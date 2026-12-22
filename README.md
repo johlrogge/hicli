@@ -1,6 +1,6 @@
 # hicli
 
-> New to hicli, or an agent? Read [QUICKREF.md](QUICKREF.md) first, about 660 lines.
+> New to hicli, or an agent? Read [QUICKREF.md](QUICKREF.md) first, about 770 lines.
 > It is also on [docs.rs](https://docs.rs/hicli/latest/hicli/quick_reference/index.html).
 
 **Write a subcommand as a documented function. hicli adds the command line.**
@@ -15,8 +15,8 @@ in-process, without spawning a binary.
 [![crates.io](https://img.shields.io/crates/v/hicli.svg)](https://crates.io/crates/hicli)
 [![docs.rs](https://docs.rs/hicli/badge.svg)](https://docs.rs/hicli)
 
-> 0.9.0, pre-1.0: a minor version may break things. Every break is listed in
-> [`CHANGELOG.md`](CHANGELOG.md); [Upgrading from 0.8](#upgrading-from-08) covers
+> 0.10.0, pre-1.0: a minor version may break things. Every break is listed in
+> [`CHANGELOG.md`](CHANGELOG.md); 0.10 breaks nothing, [Upgrading from 0.8](#upgrading-from-08) covers
 > 0.9's and [Upgrading from 0.6](#upgrading-from-06) 0.7's. MSRV: Rust 1.99.
 
 ## Quick start
@@ -27,7 +27,7 @@ First, three commands and a global option:
 
 ```toml
 [dependencies]
-hicli = "0.9"
+hicli = "0.10"
 ```
 
 ```rust
@@ -1064,7 +1064,7 @@ bold, metavariables underlined, and `Error: ` in bold red. It needs both stdout 
 stderr to be terminals, so `playr --help | less` and `playr --help 2>/dev/null` print
 plain text. `NO_COLOR=1` turns colour off and `FORCE_COLOR=1` forces it on; there is
 no `--color` flag. To never print colour, depend on
-`hicli = { version = "0.9", default-features = false }`. For bright colours, add
+`hicli = { version = "0.10", default-features = false }`. For bright colours, add
 `bpaf = { version = "0.9", features = ["bright-color"] }`. `App::parse` and the
 snapshot tests built on it always get plain text without the `Error: ` prefix. See
 [ADR-015](docs/adr/015-coloured-output-through-print-message.md).
@@ -1156,9 +1156,14 @@ mod tests {
 
     #[test]
     fn emptying_the_archive_needs_yes() {
+        let refused = app()
+            .bin_name("playr")
+            .run_captured(cli! { library archive empty }, mk_ctx);
+        assert_eq!(refused.code(), 2);
         assert_eq!(
-            app().run_with_args(cli! { library archive empty }, mk_ctx),
-            2
+            refused.stderr(),
+            "Error: this cannot be undone: pass --yes to confirm\n\n\
+             Usage: playr library archive empty [--yes]\n"
         );
         assert_eq!(
             app().run_with_args(cli! { library archive empty --yes }, mk_ctx),
@@ -1191,7 +1196,10 @@ mod tests {
   `suggestion()`, and `Display` is what `run` prints minus `Error: `) or `Stop::Output`
   (`--help`, `--version`, completion; exit 0). `stop.exit_code()` gives the code.
   `App::run_with_args` runs everything and returns the exit code
-  that `main` would. `App::complete` returns what the shell would offer.
+  that `main` would. `App::run_captured` is the same run, and returns a `Captured`:
+  `code()`, and what hicli printed, `stdout()` and `stderr()` (help, `Error: …` and
+  usage lines, never coloured). A command's own `println!` is not captured.
+  `App::complete` returns what the shell would offer.
 - Commands are ordinary functions, so you can call them directly.
 - `App::run` starts every usage line with the binary's name (`Usage: playr playback
   stop`); the test seams don't know it, so `.bin_name("playr")` makes snapshot tests

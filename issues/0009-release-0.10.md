@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 needs: [5, 6, 7, 8]
 ---
 

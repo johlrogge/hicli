@@ -2,8 +2,9 @@
 
 ## Current milestone
 
-0.10, testing (see "Releases for mdma-cli" below): what a consumer needs to
-test a CLI built on hicli in-process. hicli's adopters are mdma-cli and ctx;
+Not chosen yet; the operator decides. The product-owner's recommendation after
+0.10: ctx adopts hicli (local issue 3), the second adopter, whose findings
+decide which of the mdma-cli nice-to-haves earn a mechanism. hicli's adopters are mdma-cli and ctx;
 moniker was a proof of concept for hicli's model and is not a milestone or a
 dependency of this repo (`docs/sketches/moniker.rs` stays as an illustration
 of a full tree). Full design is in `docs/PLAN.md`.
@@ -61,10 +62,12 @@ replacement. The essentials are split across these releases:
   command's usage line, did-you-mean at every level (#15), `missing = "…"` hints
   (#35), the compile-time positionals-last check (#11, ADR-022), and a lone
   composed parameter drops its heading (#45, part 1).
-- **0.10 (planned), testing:** #43 and #14, planned with mikado-test (#44,
-  `docs/PLANNING.md`).
+- **0.10.0, testing (ADR-023):** `App::run_captured`/`Captured` (#14), a
+  command tested against a fake backend through the context (#43), `env`
+  options tested without `set_var`, docs only (#46), and the plan as a
+  mikado-test spec (#44, `docs/PLANNING.md`).
 - **Unscheduled:** owned command names (#10), globals-aware completion (#13),
-  and the nice-to-haves #14, #16–#18.
+  and the nice-to-haves #16–#18.
 
 ## Backlog
 
@@ -87,6 +90,10 @@ replacement. The essentials are split across these releases:
 
 <!-- Completed milestones -->
 
+- 0.10.0, testing (ADR-023, 2026-12-22, #14 #43 #44 #46): `App::run_captured`
+  returns a run's code, stdout and stderr as values; QUICKREF shows a command
+  tested against a fake backend and an `env` option tested without `set_var`;
+  `tests/spec.rs` is the release's plan as a mikado-test specification.
 - 0.9.0, errors that answer themselves (ADR-021, ADR-022, 2026-12-05, #11 #15
   #34 #35 #45): a structured `Stop`/`UsageError` from `App::parse`, a usage line
   on every usage error, did-you-mean in every group, `missing = "…"` hints,

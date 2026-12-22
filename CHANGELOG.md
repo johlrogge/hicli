@@ -9,7 +9,9 @@ Before 1.0, a minor version may carry breaking changes; they are listed under
 
 ## [Unreleased]
 
-Planned as 0.10.0. Nothing here is breaking.
+## [0.10.0] — 2026-12-22
+
+Testing a CLI built on hicli in-process. Nothing here is breaking.
 
 ### Added
 
@@ -22,6 +24,9 @@ Planned as 0.10.0. Nothing here is breaking.
 
 ### Documentation
 
+- A command tested end to end against a fake backend: the context owns the
+  backend and the writer, a test swaps both and asserts what the command wrote,
+  what hicli printed and the exit code (QUICKREF §10, #43).
 - Testing an `env = "VAR"` option without `set_var`: type the flag for the value,
   read `[env:VAR: N/A]` in `--help` for the wiring; a test that needs the
   environment goes alone in its own test binary (QUICKREF §10, #46). bpaf's two
