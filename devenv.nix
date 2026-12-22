@@ -31,7 +31,7 @@
   };
 
   # Stable toolchain only — hicli targets crates.io and stable-Rust
-  # consumers (moniker, mdma-cli, ctx). No nightly features.
+  # consumers (mdma-cli, ctx). No nightly features.
   languages.rust = {
     enable = true;
     channel = "stable";

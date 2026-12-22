@@ -15,9 +15,9 @@ from clean (`cargo-polylith`) to monolithic (`mdma-cli`, 7292 lines in one file;
 **Decisions:**
 - **Deliverable:** a **standalone, crates.io-publishable framework crate `hicli`**, its own
   repo, a metadev project with its own devenv.
-- **Consumers:** the author's CLIs adopt it as an external dependency — **moniker first** (its
-  handlers are already parser-free), then `mdma-cli` (biggest payoff) and `ctx`. Consumer
-  migrations are follow-up work.
+- **Consumers:** the author's CLIs adopt it as an external dependency — `mdma-cli` (biggest
+  payoff) and `ctx`. Consumer migrations are follow-up work. moniker served as a proof of
+  concept for the model (its pain earned ADR-004–006) and is not an adopter hicli waits on.
 - **Mechanism:** built on **bpaf** (parser-as-value combinator style); `hicli` re-exports
   `bpaf` so it states one version for consumers (see "Consumer footprint of the macros" below
   for why this is no longer a single shared dependency edge). ~~No bespoke proc-macro for v1.~~
@@ -596,7 +596,7 @@ bpaf has built-in suggestions for both misspelled commands (since 0.5.1) and fla
 ## v1 scope (subtractive)
 
 **The bar.** hicli owns the experience. A mechanism is added when our own analysis of real
-consumer code (mdma-cli, moniker, ctx) shows it removes redundancy, makes the code more
+consumer code (mdma-cli, ctx) shows it removes redundancy, makes the code more
 expressive, or makes it more consistent, not when a consumer requests it, and a consumer
 reporting no issues is not evidence there is nothing to improve. The evidence is concrete
 consumer code the mechanism makes better; nothing is built ahead of it.
@@ -788,9 +788,7 @@ glued form. This keeps the standard rule that a word starting with `-` is an opt
   complete).
 - `examples/` CLI runs: good parse, usage error (exit 2 after remap), a typo (suggestion),
   `--help` at top + group level.
-- **Follow-up (separate work):** adopt `hicli` in moniker (replace `Cli`/enums/`dispatch()` in
-  `projects/moniker/src/main.rs`; keep `bases/cli` parser-free; prove exit-code + `.feature`
-  journey parity), then mdma-cli, ctx.
+- **Follow-up (separate work, in those repos):** adopt `hicli` in mdma-cli and ctx.
 
 ## Risks & tradeoffs (honest)
 

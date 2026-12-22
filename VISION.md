@@ -88,8 +88,9 @@ module, and the tool's help, completion and tests follow from that automatically
 
 ## What success looks like
 
-- **It proves itself on real CLIs.** `moniker` migrates first, with identical
-  behaviour, exit codes and passing journey tests; then `mdma-cli` and `ctx`.
+- **It proves itself on real CLIs.** `mdma-cli` and `ctx` move onto it with
+  identical behaviour, exit codes and passing tests. (`moniker` was a proof of
+  concept for the model, not an adopter hicli waits on.)
 - **The modular path is genuinely easier** than the central-match path it replaces. If
   writing a new command ever feels heavier than a `match` arm, the design has failed.
 - **A reader can learn the model from one example** and predict the rest: function,

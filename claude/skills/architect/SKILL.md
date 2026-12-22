@@ -314,7 +314,7 @@ and a `Choice`'s names in its help row (ADR-018, from mdma-cli's validated newty
 context needed no API (ADR-014); composed structs, `Option<T>` guarded by `Arg::OPTIONAL`, and
 `env` (ADR-019, from globals — the last `#[derive(Bpaf)]` a user needed — and mdma-cli's
 composites). **The bar for adding more is our own analysis of real consumer code**: study how
-mdma-cli, moniker and ctx use hicli and look for redundancy, weak expressiveness and
+mdma-cli and ctx use hicli and look for redundancy, weak expressiveness and
 inconsistency. Don't wait for a consumer to ask ("a faster horse"); a clean migration is not
 evidence there is nothing to improve. Every proposal points at concrete consumer code it makes
 better, with a before/after.

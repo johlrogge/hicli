@@ -2,16 +2,11 @@
 
 ## Current milestone
 
-Land the first adopter: migrate `moniker`'s CLI onto hicli, now targeting the
-post-ADR-007 shape (`#[command]`/`#[group]`/`commands!`/`app!`) —
-functions untouched, groups as modules, no list anywhere in the tree. The
-remaining question is whether that model survives contact with a real CLI:
-replace moniker's `Cli`/enums/`dispatch()` match, keep `bases/cli` parser-free,
-and prove exit-code and `.feature` journey parity. `docs/sketches/moniker.rs`
-sketches the target shape. Group-level curried arguments (ADR-005's "Future
-work", `#[group(args = T)]`) were earned by mdma-cli (#1) and shipped in
-0.2.0, see "Releases for mdma-cli" below. Full design is in
-`docs/PLAN.md`.
+0.10, testing (see "Releases for mdma-cli" below): what a consumer needs to
+test a CLI built on hicli in-process. hicli's adopters are mdma-cli and ctx;
+moniker was a proof of concept for hicli's model and is not a milestone or a
+dependency of this repo (`docs/sketches/moniker.rs` stays as an illustration
+of a full tree). Full design is in `docs/PLAN.md`.
 
 ## Releases for mdma-cli
 
@@ -74,8 +69,7 @@ replacement. The essentials are split across these releases:
 
 <!-- Upcoming work, roughly prioritised. Refine against docs/PLAN.md as it lands. -->
 
-- First adopter: migrate moniker's CLI onto hicli
-- Second/third adopters: mdma-cli, ctx
+- Adopters: mdma-cli, ctx
 - Verify `#[group] pub mod x;` under rust-analyzer (manual editor check) — the
   ADR-010 spike confirmed `rustc`'s behaviour only
 - Deferred until our analysis of consumer code justifies it: richer `ArgSchema` for externals, opt-in
@@ -166,8 +160,7 @@ replacement. The essentials are split across these releases:
 - `App::run_with_args` run-level test seam (2026-09-11): `App::run` delegates to
   it, so the last public method without coverage — exit-code remap end to end,
   the suggestion gap-closer path, `mk_ctx` failure, dispatch and
-  `Exit::Code` propagation — is asserted in-process. Unblocks moniker's
-  exit-code parity check.
+  `Exit::Code` propagation — is asserted in-process.
 - **Function-first commands (2026-09-16, ADR-004):** a subcommand is a documented
   function, not a struct implementing a trait plus a registration line. Landed
   in five steps: (1) `Success`/`Failure`/`IntoOutcome` (`src/outcome.rs`)

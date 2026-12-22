@@ -30,7 +30,7 @@ All tools, packages, hooks, and services are declared in `devenv.nix`.
 
 The Rust toolchain is stable (pinned in `devenv.nix`, currently 1.99.0) with
 `rustc`, `cargo`, `clippy`, `rustfmt`, and `rust-analyzer`. No nightly features —
-hicli targets stable-Rust consumers (moniker, mdma-cli, ctx).
+hicli targets stable-Rust consumers (mdma-cli, ctx).
 
 ## Conventions
 
@@ -136,7 +136,7 @@ Run `just ci` before considering any change done.
   drops its heading (hidden `Arg::__parser_alone`), so its rows share
   "Available options:" with `-h, --help`.
   **The bar for a new mechanism** is our own analysis of real consumer code
-  (mdma-cli, moniker, ctx): it removes redundancy, makes the code more
+  (mdma-cli, ctx): it removes redundancy, makes the code more
   expressive, or makes it more consistent. We own the experience; a consumer not
   asking for something is not evidence it is unneeded, and a consumer asking is
   not by itself a reason to build it. Every mechanism still points at concrete
