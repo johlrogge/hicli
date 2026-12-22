@@ -44,18 +44,43 @@
 //! silence; when neither applies the call is E0599, naming both bounds.
 //! [`SelfFromOs`] / [`FieldFromOs`] are the same pair for a path value read
 //! by bpaf as a `PathBuf` / `OsString`.
+//!
+//! # The remember probe
+//!
+//! A derived type records each value it parses, so a later completer can read
+//! it through [`earlier`](crate::earlier) — but only a `Clone` type can be
+//! recorded, and the derive cannot ask whether a type is `Clone`. The same
+//! autoref trick asks:
+//!
+//! ```ignore
+//! use ::hicli::__private::{Remembers as _, Forgets as _};
+//! (&::hicli::__private::Probe::<Node>::NEW).remember(&value);
+//! ```
+//!
+//! [`Remembers`] is implemented for `Probe<T>` when `T: Clone + 'static`, and
+//! records a clone; failing that, lookup auto-references and finds
+//! [`Forgets`], implemented for `&Probe<T>`, which does nothing.
+//!
+//! # The completer shapes
+//!
+//! A spelled type's `complete = f` is `fn(&str) -> Vec<Candidate>`, or
+//! `fn(&str, Option<&D>) -> Vec<Candidate>` to read an earlier argument `D`.
+//! [`Complete`] is implemented for both, told apart by its marker parameter,
+//! so the derive writes one call, `Complete::complete(&f, word)`, for either.
 
-use std::cell::RefCell;
+use std::any::{Any, TypeId};
+use std::cell::{Cell, RefCell};
 use std::ffi::OsStr;
 use std::fmt::{self, Display};
 use std::marker::PhantomData;
+use std::rc::Rc;
 use std::str::FromStr;
 
 use bpaf::doc::{Doc, Style};
 use bpaf::parsers::NamedArg;
 use bpaf::Parser;
 
-use crate::arg::Candidate;
+use crate::arg::{earlier, Arg, Candidate};
 use crate::choice::{complete_choice, Choice};
 
 /// A value that only carries a type, for method resolution to look at.
@@ -361,6 +386,185 @@ pub fn env(named: NamedArg, var: &'static str) -> NamedArg {
     }
 }
 
+/// What a probed `Clone` type brings: its parsed value is recorded.
+pub trait Remembers {
+    /// The probed type.
+    type Value;
+    /// Record a clone of `value`, for a later completer's
+    /// [`earlier`](crate::earlier).
+    fn remember(&self, value: &Self::Value);
+}
+
+impl<T: Clone + 'static> Remembers for Probe<T> {
+    type Value = T;
+    fn remember(&self, value: &T) {
+        record_seen(value.clone());
+    }
+}
+
+/// What every other probed type brings: nothing is recorded, so
+/// [`earlier`](crate::earlier) sees `None` for it.
+pub trait Forgets {
+    /// The probed type.
+    type Value;
+    /// Do nothing: a type that is not `Clone` cannot be recorded.
+    fn remember(&self, value: &Self::Value);
+}
+
+impl<T> Forgets for &Probe<T> {
+    type Value = T;
+    fn remember(&self, _: &T) {}
+}
+
+/// A spelled type's `complete = f`: `fn(&str) -> Vec<Candidate>`, or
+/// `fn(&str, Option<&D>) -> Vec<Candidate>` reading an earlier argument `D`.
+///
+/// `Marker` tells the two impls apart — `(M,)` and `(M, D)` — and is always
+/// inferred: a function has one of the two shapes.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a completer: `complete = f` takes `fn(&str) -> Vec<Candidate>`, or `fn(&str, Option<&D>) -> Vec<Candidate>` to read an earlier argument `D`",
+    label = "expected `fn(&str)` or `fn(&str, Option<&D>)` with `D: Arg + Clone`",
+    note = "the first parameter is the word as typed so far, `&str` — never the parsed value",
+    note = "the second, if any, is `Option<&D>` where `D` is an argument type — a type that implements `Arg`, not `String` or another primitive — and is `Clone`, so its value can be recorded when it parses",
+    note = "a candidate is `(value, Option<description>)`, both the same `Into<String>` type, such as `String` or `&str`"
+)]
+pub trait Complete<Marker> {
+    /// A candidate's value and description.
+    type Item: Into<String>;
+    /// The candidates for `word`, the word as typed so far.
+    fn complete(&self, word: &str) -> Vec<(Self::Item, Option<Self::Item>)>;
+}
+
+impl<F, M> Complete<(M,)> for F
+where
+    F: Fn(&str) -> Vec<(M, Option<M>)>,
+    M: Into<String>,
+{
+    type Item = M;
+    fn complete(&self, word: &str) -> Vec<(M, Option<M>)> {
+        self(word)
+    }
+}
+
+impl<F, M, D> Complete<(M, D)> for F
+where
+    F: Fn(&str, Option<&D>) -> Vec<(M, Option<M>)>,
+    M: Into<String>,
+    D: Arg + Clone + 'static,
+{
+    type Item = M;
+    fn complete(&self, word: &str) -> Vec<(M, Option<M>)> {
+        earlier::<D, _>(|d| self(word, d))
+    }
+}
+
+thread_local! {
+    /// The value of each argument type parsed since the last [`forget_seen`],
+    /// keyed by its type; the last write wins. Shared (`Rc`), so a reader
+    /// clones it out and nothing is borrowed while a completer runs.
+    static SEEN: RefCell<Vec<(TypeId, Rc<dyn Any>)>> = const { RefCell::new(Vec::new()) };
+
+    /// How many top-level parsers are being evaluated, one inside the other:
+    /// only the outermost starts with nothing recorded.
+    static DEPTH: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Record `value` as the one of its type seen in this parse, replacing an
+/// earlier one.
+pub(crate) fn record_seen<T: 'static>(value: T) {
+    let id = TypeId::of::<T>();
+    let value: Rc<dyn Any> = Rc::new(value);
+    let replaced = SEEN.with(|s| {
+        let mut s = s.borrow_mut();
+        match s.iter_mut().find(|(t, _)| *t == id) {
+            Some(slot) => Some(std::mem::replace(&mut slot.1, value)),
+            None => {
+                s.push((id, value));
+                None
+            }
+        }
+    });
+    // Dropped after the borrow ends: a value's `Drop` may read what was seen.
+    drop(replaced);
+}
+
+/// Hand `f` the value of type `T` recorded since the last [`forget_seen`].
+///
+/// The value is cloned out (an `Rc`) before `f` runs, so `f` may parse —
+/// another App's `complete` inside a completer — without a borrow conflict.
+pub(crate) fn with_seen<T: 'static, R>(f: impl FnOnce(Option<&T>) -> R) -> R {
+    let id = TypeId::of::<T>();
+    let seen = SEEN.with(|s| {
+        s.borrow()
+            .iter()
+            .find(|(t, _)| *t == id)
+            .map(|(_, v)| Rc::clone(v))
+    });
+    f(seen.as_deref().and_then(|v| v.downcast_ref::<T>()))
+}
+
+/// Forget every recorded value, so a value is seen only by the parse that
+/// recorded it and not kept alive after.
+pub fn forget_seen() {
+    // Taken out before it is dropped, so a value's `Drop` never runs with the
+    // list borrowed.
+    let seen = SEEN.with(|s| std::mem::take(&mut *s.borrow_mut()));
+    drop(seen);
+}
+
+/// The head of a top-level parser's evaluation: the outermost one starts
+/// with nothing recorded; one nested inside it (an App's parser mounted as a
+/// command of another) keeps what the outer one recorded.
+pub(crate) fn enter_parser() {
+    let depth = DEPTH.with(|d| d.replace(d.get() + 1));
+    if depth == 0 {
+        forget_seen();
+    }
+}
+
+/// The end of a top-level parser's evaluation, after [`enter_parser`].
+pub(crate) fn leave_parser() {
+    DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+}
+
+/// One parse through an App's entry point (`parse`, `complete`, a run): it
+/// starts with nothing recorded and forgets it all when dropped. One begun
+/// while another is being evaluated — a completer calling another App's
+/// `complete` — sets the outer one's values aside and gives them back, so
+/// neither sees the other's. Restoring the depth on drop also heals it after
+/// a panic mid-evaluation inside an App entry point; a raw
+/// `into_parser().run_inner` that panics is not healed (see `into_parser`).
+pub(crate) struct ParseScope {
+    depth: usize,
+    outer: Vec<(TypeId, Rc<dyn Any>)>,
+}
+
+impl ParseScope {
+    /// Begin a parse.
+    pub(crate) fn begin() -> Self {
+        let depth = DEPTH.with(|d| d.replace(0));
+        let outer = SEEN.with(|s| std::mem::take(&mut *s.borrow_mut()));
+        if depth == 0 {
+            // Nothing outer to give back: what a raw parser left is dropped.
+            drop(outer);
+            return ParseScope {
+                depth,
+                outer: Vec::new(),
+            };
+        }
+        ParseScope { depth, outer }
+    }
+}
+
+impl Drop for ParseScope {
+    fn drop(&mut self) {
+        let outer = std::mem::take(&mut self.outer);
+        let ours = SEEN.with(|s| std::mem::replace(&mut *s.borrow_mut(), outer));
+        DEPTH.with(|d| d.set(self.depth));
+        drop(ours);
+    }
+}
+
 thread_local! {
     /// The `missing` hints of every parser evaluated since the last
     /// [`clear_hints`], as `(item, hint)` pairs in recording order, without
@@ -649,6 +853,87 @@ mod tests {
         assert_eq!(v, "x");
         assert_eq!(take_hints(), [("HASH", "give a hash")]);
         assert!(take_hints().is_empty());
+    }
+
+    /// A node: an argument type that can be recorded.
+    #[derive(Debug, Clone, PartialEq)]
+    struct Node(String);
+
+    impl Arg for Node {
+        fn parser() -> impl Parser<Self> {
+            bpaf::long("node").argument::<String>("NODE").map(Node)
+        }
+    }
+
+    /// An argument type that is not `Clone`, so it is never recorded.
+    struct Secret;
+
+    impl Arg for Secret {
+        fn parser() -> impl Parser<Self> {
+            bpaf::pure(()).map(|()| Secret)
+        }
+    }
+
+    fn seen_node() -> Option<Node> {
+        earlier(|n: Option<&Node>| n.cloned())
+    }
+
+    #[test]
+    fn the_last_value_recorded_wins_until_forgotten() {
+        forget_seen();
+        assert_eq!(seen_node(), None);
+        record_seen(Node("a".into()));
+        record_seen(Node("b".into()));
+        assert_eq!(seen_node(), Some(Node("b".into())));
+        forget_seen();
+        assert_eq!(seen_node(), None);
+    }
+
+    // The borrow is the mechanism under test, as for the choice probe.
+    #[allow(clippy::needless_borrow)]
+    #[test]
+    fn the_remember_probe_records_a_clone_and_forgets_anything_else() {
+        #[allow(unused_imports)]
+        use super::{Forgets as _, Remembers as _};
+        forget_seen();
+        (&Probe::<Node>::NEW).remember(&Node("x".into()));
+        assert_eq!(seen_node(), Some(Node("x".into())));
+        (&Probe::<Secret>::NEW).remember(&Secret);
+        assert!(earlier(|s: Option<&Secret>| s.is_none()));
+        forget_seen();
+    }
+
+    /// The candidates `c` offers for `word`, values only.
+    fn offered<M>(c: &impl Complete<M>, word: &str) -> Vec<String> {
+        c.complete(word)
+            .into_iter()
+            .map(|(v, _)| v.into())
+            .collect()
+    }
+
+    fn by_word(word: &str) -> Vec<Candidate> {
+        vec![(format!("{word}!"), None)]
+    }
+
+    fn by_node(word: &str, node: Option<&Node>) -> Vec<(&'static str, Option<&'static str>)> {
+        match (word, node) {
+            ("", Some(n)) if n.0 == "prod" => vec![("prod-job", Some("on prod"))],
+            _ => vec![("none", None)],
+        }
+    }
+
+    #[test]
+    fn a_completer_of_the_word_alone_is_handed_the_word() {
+        assert_eq!(offered(&by_word, "ab"), ["ab!"]);
+    }
+
+    #[test]
+    fn a_completer_of_an_earlier_argument_is_handed_what_was_recorded() {
+        forget_seen();
+        assert_eq!(offered(&by_node, ""), ["none"]);
+        record_seen(Node("prod".into()));
+        assert_eq!(offered(&by_node, ""), ["prod-job"]);
+        forget_seen();
     }
 
     #[test]

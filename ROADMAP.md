@@ -66,8 +66,9 @@ replacement. The essentials are split across these releases:
   command tested against a fake backend through the context (#43), `env`
   options tested without `set_var`, docs only (#46), and the plan as a
   mikado-test spec (#44, `docs/PLANNING.md`).
-- **Unscheduled:** owned command names (#10), globals-aware completion (#13),
-  and the nice-to-haves #16–#18.
+- **Unscheduled:** owned command names (#10) and the nice-to-haves #16–#18.
+  Globals-aware completion (#13, #47) is done: a completer reads earlier
+  arguments by their type (ADR-024).
 
 ## Backlog
 
@@ -80,8 +81,8 @@ replacement. The essentials are split across these releases:
   `--dump-command-manifest` handshake, per-binary hash pin, auto-registration
   sugar
 - Deferred until our analysis of consumer code justifies it (ADR-006, ADR-019):
-  completion masks on the shell shorthands (`complete = files("*.toml")`),
-  globals-aware completion; from ADR-019, `fallback`/`default` and `some` as
+  completion masks on the shell shorthands (`complete = files("*.toml")`);
+  from ADR-019, `fallback`/`default` and `some` as
   spelling keys, `Vec<T>` of an argument type, tuple-struct composition, a
   composite's heading override, and `Option` for a curried parameter or a group's
   `args`

@@ -9,6 +9,40 @@ Before 1.0, a minor version may carry breaking changes; they are listed under
 
 ## [Unreleased]
 
+### Added
+
+- `remember(parser)` and `earlier(|d: Option<&D>| …)`: a parser wrapped in
+  `remember` records each value it parses, by its type, and a completer reads
+  it back with `earlier` — a positional's completer can see the `--node` given
+  before it, a curried group's value, or an earlier positional. `None` when the
+  argument was left out, did not parse, or comes after the word. Every parse
+  starts with nothing recorded and forgets it all at its end, so nothing leaks
+  between parses (#13, #47).
+- A spelled `complete = f` may take `fn(&str, Option<&D>) -> Vec<Candidate>` to
+  read an earlier argument `D`: every spelled and composed `#[derive(Arg)]` type
+  that is `Clone` records its value as it parses, so `--node prod play <TAB>`
+  completes against `prod`, and a whole composed `Globals` is readable too. A
+  type that is not `Clone` records nothing and still compiles; bpaf-mode types
+  record nothing. A completer of neither shape is one error at `f` that says
+  what each parameter must be (#13, #47, ADR-024).
+- Recording costs a clone: every spelled and composed derived type that is
+  `Clone` clones its value each time it parses — on every parse, a run
+  included, not only when completing. A composite's fields are cloned twice
+  (as themselves, and inside the composite). The clones live until the parse
+  ends. To opt a type out, do not derive `Clone` on it (ADR-024).
+- An App's parser mounted as a command of another App (`App::into_parser`)
+  is part of the outer parse: its completers see the outer globals. An App
+  parsed or completed from inside a completer is a parse of its own; a
+  completer may parse (ADR-024).
+
+### Breaking
+
+- A spelled `complete = f` is now matched against two shapes, `fn(&str)` and
+  `fn(&str, Option<&D>)`, so `f` naming a **generic** function may stop
+  compiling: its type arguments can no longer be inferred. Give the completer
+  a concrete signature — a non-generic `fn(&str) -> Vec<Candidate>`, or a
+  wrapper around the generic one (ADR-024).
+
 ## [0.10.0] — 2026-12-22
 
 Testing a CLI built on hicli in-process. Nothing here is breaking.

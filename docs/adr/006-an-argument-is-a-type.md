@@ -34,6 +34,8 @@ Vocabulary renamed by [ADR-007](007-hicli-and-the-command-attribute.md) (`verban
 - **Decision 7** — a field-composing derive is still deferred. When it comes, a
   field's doc comment is that field's help override (ADR-016 §8).
 
+**Amended by [ADR-024](024-a-completer-reads-earlier-arguments-by-their-type.md) (2026-12-22):** §6's deferral is reversed — a spelled completer reads earlier arguments, globals included, by their type.
+
 ## Decision
 
 ### 1. `verbandi::Arg` — an argument is a type that parses itself

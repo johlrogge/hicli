@@ -318,7 +318,9 @@ improve it), and a spelled type's own `FromStr`, multi-field one-word structs, n
 and a `Choice`'s names in its help row (ADR-018, from mdma-cli's validated newtypes); #7's lazy
 context needed no API (ADR-014); composed structs, `Option<T>` guarded by `Arg::OPTIONAL`, and
 `env` (ADR-019, from globals — the last `#[derive(Bpaf)]` a user needed — and mdma-cli's
-composites). **The bar for adding more is our own analysis of real consumer code**: study how
+composites). A spelled completer reads an earlier argument by its type,
+`fn(&str, Option<&D>)`, from a parse-scoped thread-local the derive fills (ADR-024, mdma-cli's
+`--node`-dependent completion). **The bar for adding more is our own analysis of real consumer code**: study how
 mdma-cli and ctx use hicli and look for redundancy, weak expressiveness and
 inconsistency. Don't wait for a consumer to ask ("a faster horse"); a clean migration is not
 evidence there is nothing to improve. Every proposal points at concrete consumer code it makes
@@ -332,8 +334,7 @@ readable by eye; likewise `#[arg]` on a field, ADR-019); spelling keys beyond th
 override for a composite's heading, `Option` for a curried parameter or a group's `args`
 (ADR-019), `#[arg(parser = …)]` for a renamed
 `bpaf` constructor (a three-line hand-written impl covers it), completion masks on the shell
-shorthands (`complete = files("*.toml")`), and globals-aware completion (needs a type-erased
-process-global stash with a runtime-fallible downcast hicli cannot synthesise). Don't
+shorthands (`complete = files("*.toml")`). Don't
 front-load any of these — earn them. API surface should be minimal and hard to misuse.
 
 ## Delegation workflow

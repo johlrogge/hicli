@@ -182,7 +182,16 @@ impl<G: 'static, Ctx: 'static> App<G, Ctx> {
         let root_usage = Rc::new(RefCell::new(Doc::default()));
         let captured = root_usage.clone();
         let line = usage_line(bin_name.into_iter().collect(), false);
-        let mut parser = construct!(globals, tree).to_options().with_usage(move |d| {
+        // Every outermost evaluation starts with nothing remembered, whoever
+        // runs the parser: `remember`ed values are this parse's alone. bpaf
+        // evaluates `construct!`'s fields in order, failfast off, so `enter`
+        // runs before the globals and `leave` after the tree. Mounted inside
+        // another App's tree, this parser keeps what the outer one recorded.
+        let enter = bpaf::pure(()).map(|()| private::enter_parser());
+        let leave = bpaf::pure(()).map(|()| private::leave_parser());
+        let top =
+            construct!(enter, globals, tree, leave).map(|((), globals, tree, ())| (globals, tree));
+        let mut parser = top.to_options().with_usage(move |d| {
             let usage = line(d);
             *captured.borrow_mut() = usage.clone();
             usage
@@ -217,6 +226,19 @@ impl<G: 'static, Ctx: 'static> App<G, Ctx> {
     ///
     /// This is a test seam: it lets a test render help/usage and inspect the
     /// selected command without any process side effects.
+    ///
+    /// Evaluated on its own, it starts with nothing
+    /// [`remember`](crate::remember)ed. Mounted inside another parser that is
+    /// one too — an App's tree as a command of another App — it keeps what the
+    /// outer parse recorded, so its completers see the outer globals (ADR-024).
+    ///
+    /// bpaf gives a parser no hook for the end of a run, so hicli counts
+    /// evaluations in and out. If a completer panics during a raw
+    /// `run_inner` of this parser at the top level, and the panic is caught,
+    /// the count stays raised on that thread: later raw parses there no
+    /// longer start empty, and see values earlier raw parses recorded.
+    /// [`App::parse`], [`App::complete`] and the runs are unaffected, as each
+    /// sets the count aside for its own parse.
     ///
     /// # Panics
     ///
@@ -275,11 +297,14 @@ impl<G: 'static, Ctx: 'static> App<G, Ctx> {
     {
         let owned: Vec<String> = args.into_iter().map(Into::into).collect();
         let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
+        // What is remembered for completers is this parse's alone.
+        let scope = private::ParseScope::begin();
         let (explainer, parser) = self.fold();
         // The `missing` hints are bounded to this one parse (ADR-021 §4).
         private::clear_hints();
         let result = parser.run_inner(refs.as_slice());
         let hints = private::take_hints();
+        drop(scope);
         result.map_err(|f| explainer.explain(f, &owned, &hints))
     }
 
@@ -326,6 +351,14 @@ impl<G: 'static, Ctx: 'static> App<G, Ctx> {
     /// spell one. An empty result therefore means "nothing applicable *or* the
     /// shell's job" — assert the parse, not the completion, for those.
     ///
+    /// # Earlier arguments
+    ///
+    /// A completer that reads an earlier argument with
+    /// [`earlier`](crate::earlier) sees what this call's `args` gave it, and
+    /// nothing from a previous parse: each parse starts with nothing
+    /// [`remember`](crate::remember)ed, and forgets it all when it ends. See
+    /// [When a completer fires](crate::arg#when-a-completer-fires).
+    ///
     /// # Panics
     ///
     /// Routes through [`App::into_parser`], so it panics if no command was
@@ -339,7 +372,11 @@ impl<G: 'static, Ctx: 'static> App<G, Ctx> {
             .chain(args.into_iter().map(Into::into))
             .collect();
         let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
-        match self.into_parser().run_inner(refs.as_slice()) {
+        // What is remembered for completers is this parse's alone.
+        let scope = private::ParseScope::begin();
+        let result = self.into_parser().run_inner(refs.as_slice());
+        drop(scope);
+        match result {
             Err(ParseFailure::Completion(out)) => candidate_values(&out),
             // Anything else is not a completion at all — a usage error from a
             // bumped protocol revision, or a parse that somehow succeeded — and
@@ -516,11 +553,14 @@ impl<G: 'static, Ctx: 'static> App<G, Ctx> {
     {
         let args: Vec<String> = args.into_iter().map(Into::into).collect();
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        // What is remembered for completers is this parse's alone.
+        let scope = private::ParseScope::begin();
         let (explainer, parser) = self.fold();
         // The `missing` hints are bounded to this one parse (ADR-021 §4).
         private::clear_hints();
         let result = parser.run_inner(refs.as_slice());
         let hints = private::take_hints();
+        drop(scope);
         match result {
             Ok((globals, invocation)) => match mk_ctx(globals) {
                 Ok(ctx) => explainer.ending(invocation.run(&ctx)),

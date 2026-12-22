@@ -447,6 +447,59 @@ fn generate_completions(shell: ShellArg) {
 
 Install with `playr generate-completions zsh > ~/.zfunc/_playr`. clap: `clap_complete`.
 
+**A completer may read an earlier argument** (ADR-024): `complete = f` also takes
+`fn(&str, Option<&D>) -> Vec<Candidate>`, where `D` is an argument type that is `Clone`.
+Every spelled and composed `#[derive(Arg)]` type that is `Clone` records its value as it
+parses, so `--node prod play <TAB>` completes the tracks on `prod`:
+
+```rust
+# use hicli::{app, cli, command, App, Arg, Candidate};
+# pub struct Ctx;
+/// The node to run on
+#[derive(Debug, Clone, Arg)]
+#[arg(long = "node", metavar = "NODE")]
+pub struct Node(pub String);
+
+/// Global options
+#[derive(Debug, Clone, Arg)]
+pub struct Globals { node: Option<Node> }
+
+/// A track on the node
+#[derive(Debug, Arg)]
+#[arg(positional = "TRACK", complete = tracks)]
+pub struct Track(pub String);
+
+fn tracks(typed: &str, node: Option<&Node>) -> Vec<Candidate> {
+    let all: &[&str] = match node.map(|n| n.0.as_str()) {
+        Some("prod") => &["intro", "outro"],
+        _ => &[], // no --node yet: nothing to offer
+    };
+    all.iter().filter(|t| t.starts_with(typed)).map(|t| (t.to_string(), None)).collect()
+}
+
+/// Play a track
+#[command]
+fn play(track: Track, ctx: &Ctx) { let _ = (track, ctx); }
+
+let app = || -> App<Globals, Ctx> {
+    app! { globals: <Globals as Arg>::parser(), commands: [play] }
+};
+assert_eq!(app().complete(cli! { --node prod play "" }), ["intro", "outro"]);
+assert!(app().complete(cli! { play "" }).is_empty());
+```
+
+- **Order.** bpaf evaluates the globals, then a curried group's `args`, then the
+  command's options, then its positionals — and keeps going past one that failed. A
+  completer sees what was evaluated before it.
+- **`None` unless parsed before this word**: left out, not parsable, or after the word
+  being completed are all `None`. A whole composed `Globals` is `Some` once its required
+  fields parsed.
+- **Parse-scoped.** Every parse starts with nothing recorded and forgets it all at its
+  end; within one parse, the last write wins.
+- **By hand:** wrap a hand-written parser in `hicli::remember(parser)` to record it, and
+  read it in a completer with `hicli::earlier(|node: Option<&Node>| …)`. bpaf-mode
+  types (`#[derive(Bpaf, Arg)]`) record nothing.
+
 ## 10. Testing, in-process
 
 No subprocess, no golden files. `App::parse` returns `(globals, Invocation)` or a `Stop`:

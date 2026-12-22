@@ -558,6 +558,8 @@ fn composed(
     let heading = first_paragraph(&doc_lines(&input.attrs)).map(|(h, _)| quote!(.group_help(#h)));
 
     let ty = &input.ident;
+    // A whole composite is readable by a later completer (ADR-024).
+    let remember = remembered(&quote!(#ty));
     // A command's only parameter drops the heading, so its rows share
     // "Available options:" with `-h, --help` (ADR-022). Without a heading
     // the default — `parser()` — is already that.
@@ -567,7 +569,7 @@ fn composed(
                 #[allow(unused_imports)]
                 use ::hicli::bpaf::Parser as _;
                 #(#lets)*
-                ::hicli::bpaf::construct!(#ty { #(#idents),* })
+                ::hicli::bpaf::construct!(#ty { #(#idents),* }) #remember
             }
         }
     });
@@ -581,7 +583,7 @@ fn composed(
             #[allow(unused_imports)]
             use ::hicli::bpaf::Parser as _;
             #(#lets)*
-            ::hicli::bpaf::construct!(#ty { #(#idents),* }) #heading
+            ::hicli::bpaf::construct!(#ty { #(#idents),* }) #remember #heading
         }
         #(#checks)*
         #[automatically_derived]
@@ -836,6 +838,9 @@ fn spelled(input: &DeriveInput, args: ArgArgs, at: &Attribute) -> Result<TokenSt
     });
     // What `#[command]`'s order check reads (ADR-022).
     let order = order_const(args.positional.is_some());
+    // Recorded here, not in `Arg::parser`: a `# Arguments` override and a
+    // composed field's doc build through `parser_with_help` too (ADR-024).
+    let remember = remembered(&quote!(Self));
 
     Ok(quote! {
         #[doc = #ctor_doc]
@@ -854,7 +859,10 @@ fn spelled(input: &DeriveInput, args: ArgArgs, at: &Attribute) -> Result<TokenSt
         #[automatically_derived]
         impl ::hicli::ArgHelp for #ty {
             fn parser_with_help(help: &'static str) -> impl ::hicli::bpaf::Parser<Self> {
-                #chain
+                let __parser = { #chain };
+                #[allow(unused_imports)]
+                use ::hicli::bpaf::Parser as _;
+                __parser #remember
             }
         }
     })
@@ -987,7 +995,7 @@ fn chain(
                 Completion::None => h,
                 Completion::Files => quote!(::hicli::complete_files(#h)),
                 Completion::Dirs => quote!(::hicli::complete_dirs(#h)),
-                Completion::With(f) => quote!(#h.complete(|w: &#string| #f(w.as_str()))),
+                Completion::With(f) => completed_with(h, f),
             };
             // Spanned at the type: a missing `FromStr` is reported on it.
             let closure = parse_closure(
@@ -1071,6 +1079,29 @@ fn parse_closure(
     }
 }
 
+/// `head`, completed by the author's `f` through `__private::Complete`: `f`
+/// takes the word, or the word and an earlier argument (ADR-024). Spanned at
+/// `f`, so a function of neither shape is reported on it.
+fn completed_with(head: TokenStream, f: &Path) -> TokenStream {
+    let string = quote!(::std::string::String);
+    let call = quote_spanned!(f.span()=> ::hicli::__private::Complete::complete(&#f, w.as_str()));
+    quote!(#head.complete(|w: &#string| #call))
+}
+
+/// The `.map` that records each value of `ty` it parses, so a later
+/// completer can read it (ADR-024). A type that is not `Clone` records
+/// nothing, through the autoref probe.
+fn remembered(ty: &TokenStream) -> TokenStream {
+    quote! {
+        .map(|__v: #ty| {
+            #[allow(unused_imports)]
+            use ::hicli::__private::{Forgets as _, Remembers as _};
+            (&::hicli::__private::Probe::<#ty>::NEW).remember(&__v);
+            __v
+        })
+    }
+}
+
 /// The function that wraps a field's value into the type: `T` or
 /// `|v| T { field: v }`.
 fn wrap(ty: &Ident, shape: &Shape<'_>) -> TokenStream {
@@ -1115,7 +1146,7 @@ fn field_chain(
         Completion::Dirs => quote!(::hicli::complete_dirs(#h)),
         Completion::None if os_head => h,
         Completion::None => quote!(#h.complete(move |w: &#string| __complete(w.as_str()))),
-        Completion::With(f) => quote!(#h.complete(|w: &#string| #f(w.as_str()))),
+        Completion::With(f) => completed_with(h, f),
     };
     let map = wrap(ty, shape);
     let body = match arity {
@@ -1563,6 +1594,12 @@ mod tests {
                 let limit = <Limit as ::hicli::Arg>::parser().optional();
                 let key = <a::Key as ::hicli::Arg>::parser().optional();
                 ::hicli::bpaf::construct!(Search { limit, key })
+                    .map(|__v: Search| {
+                        #[allow(unused_imports)]
+                        use ::hicli::__private::{Forgets as _, Remembers as _};
+                        (&::hicli::__private::Probe::<Search>::NEW).remember(&__v);
+                        __v
+                    })
             },
             quote!(#c1 #c2),
         );
@@ -1581,6 +1618,12 @@ mod tests {
             quote! {
                 let limit = <Limit as ::hicli::ArgHelp>::parser_with_help("At most this many").optional();
                 ::hicli::bpaf::construct!(Search { limit })
+                    .map(|__v: Search| {
+                        #[allow(unused_imports)]
+                        use ::hicli::__private::{Forgets as _, Remembers as _};
+                        (&::hicli::__private::Probe::<Search>::NEW).remember(&__v);
+                        __v
+                    })
             },
             c,
         );
@@ -1604,6 +1647,12 @@ mod tests {
                 let a = <Limit as ::hicli::Arg>::parser().optional();
                 let b = <Query as ::hicli::Arg>::parser();
                 ::hicli::bpaf::construct!(S { a, b })
+                    .map(|__v: S| {
+                        #[allow(unused_imports)]
+                        use ::hicli::__private::{Forgets as _, Remembers as _};
+                        (&::hicli::__private::Probe::<S>::NEW).remember(&__v);
+                        __v
+                    })
             },
             c,
         );
@@ -1650,6 +1699,12 @@ mod tests {
                 let a = <Apply as ::hicli::Arg>::parser();
                 let b = <Yes as ::hicli::Arg>::parser();
                 ::hicli::bpaf::construct!(ShareOpts { a, b })
+                    .map(|__v: ShareOpts| {
+                        #[allow(unused_imports)]
+                        use ::hicli::__private::{Forgets as _, Remembers as _};
+                        (&::hicli::__private::Probe::<ShareOpts>::NEW).remember(&__v);
+                        __v
+                    })
             },
         );
         assert_eq!(got, want);
@@ -1672,6 +1727,12 @@ mod tests {
                 let r#type = <crate::Kind as ::hicli::Arg>::parser();
                 let query = <Query as ::hicli::Arg>::parser();
                 ::hicli::bpaf::construct!(Listing { sort, r#type, query })
+                    .map(|__v: Listing| {
+                        #[allow(unused_imports)]
+                        use ::hicli::__private::{Forgets as _, Remembers as _};
+                        (&::hicli::__private::Probe::<Listing>::NEW).remember(&__v);
+                        __v
+                    })
             },
         );
         assert_eq!(got, want);
@@ -1698,6 +1759,12 @@ mod tests {
                 let by = <SortOpt as ::hicli::ArgHelp>::parser_with_help("Order for this listing");
                 let query = <Query as ::hicli::Arg>::parser();
                 ::hicli::bpaf::construct!(Listing { by, query })
+                    .map(|__v: Listing| {
+                        #[allow(unused_imports)]
+                        use ::hicli::__private::{Forgets as _, Remembers as _};
+                        (&::hicli::__private::Probe::<Listing>::NEW).remember(&__v);
+                        __v
+                    })
             },
         );
         assert_eq!(got, want);
@@ -1716,7 +1783,13 @@ mod tests {
             &[F("node", quote!(NodeOpt), "NodeOpt", false)],
             quote! {
                 let node = <NodeOpt as ::hicli::Arg>::parser();
-                ::hicli::bpaf::construct!(Globals { node }).group_help("Global options for playr")
+                ::hicli::bpaf::construct!(Globals { node })
+                    .map(|__v: Globals| {
+                        #[allow(unused_imports)]
+                        use ::hicli::__private::{Forgets as _, Remembers as _};
+                        (&::hicli::__private::Probe::<Globals>::NEW).remember(&__v);
+                        __v
+                    }).group_help("Global options for playr")
             },
             TokenStream::new(),
             // Alone in a command, the same composition without the heading.
@@ -1726,6 +1799,12 @@ mod tests {
                     use ::hicli::bpaf::Parser as _;
                     let node = <NodeOpt as ::hicli::Arg>::parser();
                     ::hicli::bpaf::construct!(Globals { node })
+                        .map(|__v: Globals| {
+                            #[allow(unused_imports)]
+                            use ::hicli::__private::{Forgets as _, Remembers as _};
+                            (&::hicli::__private::Probe::<Globals>::NEW).remember(&__v);
+                            __v
+                        })
                 }
             },
         );
@@ -1880,6 +1959,7 @@ mod tests {
         let ty: Ident = syn::parse_str(ty).expect("an ident");
         let ctor: Ident = syn::parse_str(ctor).expect("an ident");
         let doc = format!("The parser `#[derive(Arg)]` wrote for [`{ty}`].");
+        let remember = remembered(&quote!(Self));
         quote! {
             #[doc = #doc]
             #[doc(hidden)]
@@ -1897,9 +1977,14 @@ mod tests {
             #[automatically_derived]
             impl ::hicli::ArgHelp for #ty {
                 fn parser_with_help(help: &'static str) -> impl ::hicli::bpaf::Parser<Self> {
+                    let __parser = {
+                        #[allow(unused_imports)]
+                        use ::hicli::bpaf::Parser as _;
+                        #chain
+                    };
                     #[allow(unused_imports)]
                     use ::hicli::bpaf::Parser as _;
-                    #chain
+                    __parser #remember
                 }
             }
         }
@@ -2114,7 +2199,7 @@ mod tests {
             quote! {
                 #p
                 ::hicli::bpaf::positional::<::std::string::String>("TAG").help(__help)
-                    .complete(|w: &::std::string::String| tags(w.as_str()))
+                    .complete(|w: &::std::string::String| ::hicli::__private::Complete::complete(&tags, w.as_str()))
                     .parse(|w: ::std::string::String|
                         w.parse::<String>().map_err(|e| ::hicli::__private::named("TAG", e)))
                     .many()
@@ -2251,7 +2336,7 @@ mod tests {
                 #p
                 ::hicli::bpaf::long("port").help(__help)
                     .argument::<::std::string::String>("PORT")
-                    .complete(|w: &::std::string::String| known_ports(w.as_str()))
+                    .complete(|w: &::std::string::String| ::hicli::__private::Complete::complete(&known_ports, w.as_str()))
                     .parse(|w: ::std::string::String| {
                         let __source = ::hicli::__private::source(
                             ::core::option::Option::None,
@@ -2614,7 +2699,17 @@ mod tests {
             #[automatically_derived]
             impl ::hicli::ArgHelp for Hash {
                 fn parser_with_help(help: &'static str) -> impl ::hicli::bpaf::Parser<Self> {
-                    ::hicli::__private::missing({ #chain }, "HASH", "pipe them")
+                    let __parser = {
+                        ::hicli::__private::missing({ #chain }, "HASH", "pipe them")
+                    };
+                    #[allow(unused_imports)]
+                    use ::hicli::bpaf::Parser as _;
+                    __parser.map(|__v: Self| {
+                        #[allow(unused_imports)]
+                        use ::hicli::__private::{Forgets as _, Remembers as _};
+                        (&::hicli::__private::Probe::<Self>::NEW).remember(&__v);
+                        __v
+                    })
                 }
             }
         }
@@ -2675,14 +2770,14 @@ mod tests {
         );
         assert!(opt.contains(":: hicli :: __private :: missing ({"), "{opt}");
         assert!(
-            opt.ends_with("} , \"--recent=N\" , \"give N\") } }"),
+            opt.contains("} , \"--recent=N\" , \"give N\") } ;"),
             "{opt}"
         );
         let choice = expansion(
             "/// k\n#[arg(positional = \"KEY\", missing = \"pick one\")]\npub enum K { A, B }",
         );
         assert!(
-            choice.ends_with("} , \"KEY\" , \"pick one\") } }"),
+            choice.contains("} , \"KEY\" , \"pick one\") } ;"),
             "{choice}"
         );
     }
