@@ -8,7 +8,8 @@
 //!
 //! Every claim is a `#[check]` with `#[case]` rows, the argv an `&[&str]`,
 //! driven in-process through `App::run_captured`, `App::parse` and
-//! `App::run_with_args`: no subprocess, no `set_var`, no file I/O. In
+//! `App::run_with_args`: no subprocess, no `set_var`, no file I/O at run time
+//! (the release claim reads CHANGELOG.md with `include_str!`, at compile time). In
 //! mikado-test 0.4 a test target sees only its own nodes, so a claim here
 //! restates, in a few cases, what a libtest target such as
 //! `tests/run_captured.rs` covers in full.
@@ -321,11 +322,17 @@ mod env_option {
 mod release {
     use super::check;
 
+    /// The CHANGELOG has a section for the release.
+    const CHANGELOG: &str = include_str!("../CHANGELOG.md");
+
     /// CHANGELOG.md has a section for the release.
     #[check]
     #[case::v0_10("0.10.0")]
     pub fn the_changelog_records_the_release(#[case] version: &str) {
-        let _ = version;
-        todo!("#9: assert CHANGELOG.md has ## [0.10.0]")
+        let heading = format!("## [{version}]");
+        assert!(
+            CHANGELOG.contains(&heading),
+            "CHANGELOG.md has no {heading}"
+        );
     }
 }

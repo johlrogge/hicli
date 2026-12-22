@@ -575,9 +575,14 @@ mod tests {
 
     #[test]
     fn emptying_the_archive_needs_yes() {
+        let refused = app()
+            .bin_name("playr")
+            .run_captured(cli! { library archive empty }, mk_ctx);
+        assert_eq!(refused.code(), 2);
         assert_eq!(
-            app().run_with_args(cli! { library archive empty }, mk_ctx),
-            2
+            refused.stderr(),
+            "Error: this cannot be undone: pass --yes to confirm\n\n\
+             Usage: playr library archive empty [--yes]\n"
         );
         assert_eq!(
             app().run_with_args(cli! { library archive empty --yes }, mk_ctx),

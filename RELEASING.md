@@ -1,8 +1,9 @@
 # Feature & Release Workflow
 
 hicli uses git flow. The coordinator (the main session) runs the git flow
-commands itself; Ludwig's `product-owner`, `architect`, `minion` and `reviewer`
-agents do the scoping, design, building and review (`CLAUDE.md`, "Coordinator").
+commands itself; the `product-owner`, `architect`, `minion` and `reviewer`
+agents in `.claude/agents/` (copied unchanged from Ludwig's templates) do the
+scoping, design, building and review (`CLAUDE.md`, "Coordinator").
 
 ## Branch Model
 
