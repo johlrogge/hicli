@@ -572,6 +572,9 @@ assert_eq!(
 ```
 
 - `app().run_with_args(cli! { .. }, mk_ctx)` runs everything and returns the exit code;
+  `app().run_captured(cli! { .. }, mk_ctx)` runs the same and returns a `Captured`: `code()`,
+  and what hicli printed, `stdout()` and `stderr()`, byte for byte as `run` prints to a pipe
+  (`"Error: …\n"`, a `Failure::Usage` with its command's usage line), never coloured;
   `app().complete(cli! { sort "" })` returns what the shell would offer;
   `invocation.run(&ctx)` runs the selected command against a context you built.
 
@@ -579,7 +582,7 @@ assert_eq!(
 
 The context is yours (ADR-014): let it own the backend and the writer, and a test swaps
 both. The command never calls `println!`, so its output is assertable in-process; hicli
-prints only its own help and errors.
+prints only its own help and errors, and `run_captured` returns those.
 
 ```rust
 # use hicli::{app, cli, command, App, Failure};
@@ -629,13 +632,11 @@ let c = ctx(TwoTracks, &out);
 assert_eq!(app().run_with_args(cli! { ls }, move |_| Ok(c)), 0);
 assert_eq!(*out.0.borrow(), b"a\nb\n");
 
+// What hicli prints for the failure: capture the run.
 let c = ctx(Down, &Shared::default());
-assert_eq!(app().run_with_args(cli! { ls }, move |_| Ok(c)), 1);
-
-// The failure's message: run the parsed invocation yourself.
-let (_globals, inv) = app().parse(cli! { ls }).unwrap();
-let Err(f) = inv.run(&ctx(Down, &Shared::default())) else { panic!("a failure") };
-assert_eq!(f.message(), "server unreachable");
+let run = app().run_captured(cli! { ls }, move |_| Ok(c));
+assert_eq!(run.code(), 1);
+assert_eq!(run.stderr(), "Error: server unreachable\n");
 # }
 ```
 

@@ -241,10 +241,21 @@ impl<G: 'static, Ctx: 'static> App<G, Ctx> {
     where I: IntoIterator<Item = S>, S: Into<String>;   // takes `cli! { … }` by value (ADR-021)
     pub fn run_with_args<I, S>(self, args: I, mk_ctx: impl FnOnce(G) -> Result<Ctx, Failure>) -> u8
     where I: IntoIterator<Item = S>, S: Into<String>;   // the whole run path, argv supplied
+    pub fn run_captured<I, S>(self, args: I, mk_ctx: impl FnOnce(G) -> Result<Ctx, Failure>) -> Captured
+    where I: IntoIterator<Item = S>, S: Into<String>;   // the same run, its output a value (ADR-023)
     pub fn complete<I, S>(self, args: I) -> Vec<String>
     where I: IntoIterator<Item = S>, S: Into<String>;   // the completion-level test seam (ADR-006)
 }
 pub fn exit_code_for(f: &bpaf::ParseFailure) -> u8;    // Stderr => 2 (usage), else 0 — for into_parser
+
+/// What a run printed, monochrome, and its code (ADR-023): one stream at most, the other "".
+#[must_use] #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Captured { /* code, and Nothing | Stdout(String) | Stderr(String) */ }
+impl Captured {
+    pub fn code(&self) -> u8;
+    pub fn stdout(&self) -> &str;
+    pub fn stderr(&self) -> &str;
+}
 
 /// Why a parse produced no `Invocation` (ADR-021).
 pub enum Stop {
@@ -490,8 +501,10 @@ intent — via `parse`/`into_parser` (selected `invocation.name()`/`invocation.p
 exit code, rendered stderr) *and*, at run level, via `run_with_args` (the full pipeline: parse →
 remap → `mk_ctx` → `invocation.run` → exit code, including `Success`/`Failure` code propagation).
 `run_with_args`
-does not capture stdout/stderr, so only the returned `u8` is assertable there; rendered text stays
-an L3-`parse` or unit-level assertion; L4 consumer domain handlers (unchanged); L5 completion, via
+prints to the process's streams and returns the `u8`; `run_captured`, the same run, returns what
+hicli printed as a `Captured` — `code()`, `stdout()`, `stderr()`, monochrome — so a command's
+`Failure`, its usage line and a `mk_ctx` failure are assertable as text (ADR-023); a command's own
+output is the context's writer's; L4 consumer domain handlers (unchanged); L5 completion, via
 `App::complete(args) -> Vec<String>` (ADR-006) — in-process, no shell, driven through `bpaf`'s own
 completion wire protocol at revision 1, which is pinned deliberately: **revision 2 driven through
 `run_inner` terminates the process**, a hole in `bpaf`'s exit-free seam outside hicli's control,
@@ -758,8 +771,10 @@ glued form. This keeps the standard rule that a word starting with `-` is an opt
   gap-closer path), `mk_ctx` failure, `Success::code(7)`→7, `Success::OK`→0, `Failure::runtime`→1,
   `Failure::usage`→2, and an external's spawn failure (1). Commands record into the shared `Ctx`, so
   each test asserts both the exit code and whether the command ran with the globals-derived context.
-  Only the returned code is assertable — the streams are the process's real ones — so `did you
-  mean` text remains covered by the `augment_stderr`/`suggest` unit tests.
+  `run_with_args` prints to the process's real streams; `App::run_captured` runs the same pipeline
+  and returns what hicli printed (ADR-023), so `tests/run_captured.rs` asserts the text of each
+  ending — help, `--version`, a usage error, a command's `Failure::Usage` with its usage line, a
+  runtime failure, a `mk_ctx` failure, a silent `Success`, a wrapped long message — byte for byte.
 - **Help text:** every command and group carries a mandatory `help` (a doc comment, for
   `#[command]`/`#[group]`), asserted as substrings of top-level, group and leaf `--help`
   output (never whole-output snapshots); a doc comment's first paragraph is the help (ADR-016),

@@ -156,4 +156,6 @@ guarantee rather than adding mechanism.
   in-process in `tests/cli.rs`. The seam returns the exit code but does not
   capture stdout/stderr, so the appended `did you mean` text stays covered by
   the `augment_stderr` unit tests; a writer-injecting variant was considered and
-  rejected as API surface bought for one string assertion.
+  rejected as API surface bought for one string assertion. (Amended by
+  [ADR-023](023-a-run-ends-in-a-value.md): `App::run_captured` returns what a
+  run prints, as a value.)

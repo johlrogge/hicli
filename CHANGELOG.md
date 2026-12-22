@@ -9,6 +9,17 @@ Before 1.0, a minor version may carry breaking changes; they are listed under
 
 ## [Unreleased]
 
+Planned as 0.10.0. Nothing here is breaking.
+
+### Added
+
+- `App::run_captured(args, mk_ctx)` runs the same pipeline as `run_with_args` and
+  returns a `Captured` instead of printing: `code()`, `stdout()` and `stderr()`,
+  byte for byte what `run` prints to a pipe, never coloured (#14, ADR-023). A
+  command's `Failure`, the usage line a `Failure::Usage` ends with, and a
+  `mk_ctx` failure are now assertable as text. A command's own output is not
+  captured; let the context own the writer (QUICKREF §10).
+
 ## [0.9.0] — 2026-12-05
 
 ### Breaking
