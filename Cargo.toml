@@ -21,7 +21,7 @@ readme = "README.md"
 keywords = ["cli", "subcommand", "bpaf", "argument", "parser"]
 categories = ["command-line-interface"]
 # Development tooling (agent config, devenv, task runner, workflow docs, the
-# issue tracker and the mikado-test plan) and the promo site are not part of
+# issue tracker and the planning doc) and the promo site are not part of
 # the published crate.
 exclude = [
   "site/",
@@ -35,7 +35,6 @@ exclude = [
   "docs/sketches/",
   "docs/PLANNING.md",
   "issues/",
-  "tests/spec.rs",
 ]
 
 [features]
@@ -74,7 +73,8 @@ mikado-test = "0.4"
 workspace = true
 
 # The plan: a mikado-test specification, run by its own harness, so
-# `cargo test` runs it beside the libtest targets (docs/PLANNING.md).
+# `cargo test` runs it beside the libtest targets (docs/PLANNING.md). It ships
+# with the other tests: excluding a declared target's file makes packaging warn.
 [[test]]
 name = "spec"
 harness = false
