@@ -20,6 +20,13 @@ Planned as 0.10.0. Nothing here is breaking.
   `mk_ctx` failure are now assertable as text. A command's own output is not
   captured; let the context own the writer (QUICKREF §10).
 
+### Documentation
+
+- Testing an `env = "VAR"` option without `set_var`: type the flag for the value,
+  read `[env:VAR: N/A]` in `--help` for the wiring; a test that needs the
+  environment goes alone in its own test binary (QUICKREF §10, #46). bpaf's two
+  help-line forms for an env option are pinned in the bpaf contract tests.
+
 ## [0.9.0] — 2026-12-05
 
 ### Breaking

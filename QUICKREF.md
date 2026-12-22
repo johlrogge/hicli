@@ -642,6 +642,49 @@ assert_eq!(run.stderr(), "Error: server unreachable\n");
 
 In `main`, `out` is `RefCell::new(Box::new(std::io::stdout()))` and `tracks` the real client.
 
+### An `env` option, without `set_var`
+
+What a test of an `env = "VAR"` option needs is there with the variable unset: the value
+typed as the flag reaches the command through the same `FromStr`, and `--help` shows the
+wiring as `[env:VAR: N/A]`.
+
+```rust
+# use hicli::{app, cli, command, App, Arg};
+# use hicli::bpaf::pure;
+# use std::cell::RefCell;
+/// The node to talk to
+#[derive(Debug, Clone, PartialEq, Arg)]
+#[arg(long = "node", metavar = "HOST", env = "HICLI_QUICKREF_NODE")]
+pub struct Node(pub String);
+
+#[derive(Default)]
+pub struct Ctx { seen: RefCell<Option<Node>> }
+
+/// Check that the node answers
+#[command]
+fn ping(node: Node, ctx: &Ctx) { *ctx.seen.borrow_mut() = Some(node); }
+
+fn app() -> App<(), Ctx> { app! { globals: pure(()), commands: [ping] } }
+
+# fn main() {
+// The value: type the flag.
+let (_, invocation) = app().parse(cli! { ping --node x }).unwrap();
+let ctx = Ctx::default();
+invocation.run(&ctx).unwrap();
+assert_eq!(ctx.seen.take(), Some(Node("x".into())));
+
+// The wiring: the help names the variable.
+let help = app().run_captured(cli! { ping --help }, |_| Ok(Ctx::default()));
+assert!(help.stdout().contains("[env:HICLI_QUICKREF_NODE: N/A]"), "{}", help.stdout());
+# }
+```
+
+A test that needs the value read from the environment goes alone in its own test binary
+(`tests/arg_env.rs` is one): the environment is process-global, so a `set_var` races every
+other test in the binary, which is why edition 2024 makes `set_var` `unsafe`. hicli tests
+its own precedence and `Option` semantics that way. An environment read in `mk_ctx` is the
+consumer's: take a map through the context's own constructor (ADR-014).
+
 ## 11. Gotchas
 
 1. **Constructor name clash.** `#[derive(Arg)]` writes a snake_case fn beside the type
