@@ -108,6 +108,11 @@ words and today's names. What follows is the standing summary (the why is in
   and keeps the debug-build fold check); a command's lone composed parameter
   drops its heading (hidden `Arg::__parser_alone`), so its rows share
   "Available options:" with `-h, --help`.
+  And — for assertions on what a run prints (ADR-023) — a run ends in a
+  private `Ending` before it is printed: `run_with_args` prints it through
+  `print_message`, `App::run_captured` returns it as `Captured { code(),
+  stdout(), stderr() }`, monochrome; a command's own output goes through a
+  writer its context owns, never captured by hicli.
   **The bar for a new mechanism** is our own analysis of real consumer code
   (mdma-cli, ctx): it removes redundancy, makes the code more
   expressive, or makes it more consistent. We own the experience; a consumer not
