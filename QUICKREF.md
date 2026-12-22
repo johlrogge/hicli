@@ -572,8 +572,118 @@ assert_eq!(
 ```
 
 - `app().run_with_args(cli! { .. }, mk_ctx)` runs everything and returns the exit code;
+  `app().run_captured(cli! { .. }, mk_ctx)` runs the same and returns a `Captured`: `code()`,
+  and what hicli printed, `stdout()` and `stderr()`, byte for byte as `run` prints to a pipe
+  (`"Error: …\n"`, a `Failure::Usage` with its command's usage line), never coloured;
   `app().complete(cli! { sort "" })` returns what the shell would offer;
   `invocation.run(&ctx)` runs the selected command against a context you built.
+
+### A command end to end against a fake backend
+
+The context is yours (ADR-014): let it own the backend and the writer, and a test swaps
+both. The command never calls `println!`, so its output is assertable in-process; hicli
+prints only its own help and errors, and `run_captured` returns those.
+
+```rust
+# use hicli::{app, cli, command, App, Failure};
+# use hicli::bpaf::pure;
+# use std::{cell::RefCell, io::Write, rc::Rc};
+/// What the tracks come from: a server in `main`, a fake in a test
+pub trait Tracks { fn list(&self) -> Result<Vec<String>, String>; }
+
+pub struct Ctx { tracks: Box<dyn Tracks>, out: RefCell<Box<dyn Write>> }
+
+/// List the tracks, one a line
+#[command]
+fn ls(ctx: &Ctx) -> Result<(), Failure> {
+    let mut out = ctx.out.borrow_mut();
+    for track in ctx.tracks.list()? {
+        writeln!(out, "{track}")?;
+    }
+    Ok(())
+}
+
+fn app() -> App<(), Ctx> { app! { globals: pure(()), commands: [ls] } }
+
+/// A writer the test keeps a handle on
+#[derive(Clone, Default)]
+struct Shared(Rc<RefCell<Vec<u8>>>);
+impl Write for Shared {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> { self.0.borrow_mut().write(b) }
+    fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+}
+
+struct TwoTracks;
+impl Tracks for TwoTracks {
+    fn list(&self) -> Result<Vec<String>, String> { Ok(vec!["a".into(), "b".into()]) }
+}
+struct Down;
+impl Tracks for Down {
+    fn list(&self) -> Result<Vec<String>, String> { Err("server unreachable".into()) }
+}
+
+fn ctx(tracks: impl Tracks + 'static, out: &Shared) -> Ctx {
+    Ctx { tracks: Box::new(tracks), out: RefCell::new(Box::new(out.clone())) }
+}
+
+# fn main() {
+let out = Shared::default();
+let c = ctx(TwoTracks, &out);
+assert_eq!(app().run_with_args(cli! { ls }, move |_| Ok(c)), 0);
+assert_eq!(*out.0.borrow(), b"a\nb\n");
+
+// What hicli prints for the failure: capture the run.
+let c = ctx(Down, &Shared::default());
+let run = app().run_captured(cli! { ls }, move |_| Ok(c));
+assert_eq!(run.code(), 1);
+assert_eq!(run.stderr(), "Error: server unreachable\n");
+# }
+```
+
+In `main`, `out` is `RefCell::new(Box::new(std::io::stdout()))` and `tracks` the real client.
+
+### An `env` option, without `set_var`
+
+What a test of an `env = "VAR"` option needs is there with the variable unset: the value
+typed as the flag reaches the command through the same `FromStr`, and `--help` shows the
+wiring as `[env:VAR: N/A]`.
+
+```rust
+# use hicli::{app, cli, command, App, Arg};
+# use hicli::bpaf::pure;
+# use std::cell::RefCell;
+/// The node to talk to
+#[derive(Debug, Clone, PartialEq, Arg)]
+#[arg(long = "node", metavar = "HOST", env = "HICLI_QUICKREF_NODE")]
+pub struct Node(pub String);
+
+#[derive(Default)]
+pub struct Ctx { seen: RefCell<Option<Node>> }
+
+/// Check that the node answers
+#[command]
+fn ping(node: Node, ctx: &Ctx) { *ctx.seen.borrow_mut() = Some(node); }
+
+fn app() -> App<(), Ctx> { app! { globals: pure(()), commands: [ping] } }
+
+# fn main() {
+// The value: type the flag.
+let (_, invocation) = app().parse(cli! { ping --node x }).unwrap();
+let ctx = Ctx::default();
+invocation.run(&ctx).unwrap();
+assert_eq!(ctx.seen.take(), Some(Node("x".into())));
+
+// The wiring: the help names the variable.
+let help = app().run_captured(cli! { ping --help }, |_| Ok(Ctx::default()));
+assert!(help.stdout().contains("[env:HICLI_QUICKREF_NODE: N/A]"), "{}", help.stdout());
+# }
+```
+
+A test that needs the value read from the environment goes alone in its own test binary
+(`tests/arg_env.rs` is one): the environment is process-global, so a `set_var` races every
+other test in the binary, which is why edition 2024 makes `set_var` `unsafe`. hicli tests
+its own precedence and `Option` semantics that way. An environment read in `mk_ctx` is the
+consumer's: take a map through the context's own constructor (ADR-014).
 
 ## 11. Gotchas
 

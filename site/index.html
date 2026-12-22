@@ -105,7 +105,7 @@
       <div class="cover__corner cover__corner--br" aria-hidden="true"></div>
 
       <div class="cover__top">
-        <p class="cover__grade">v0.9</p>
+        <p class="cover__grade">v0.10</p>
         <p class="cover__pencil" aria-hidden="true">name: <span class="cover__scrawl">playr</span></p>
       </div>
 
@@ -130,7 +130,7 @@
         <figure class="answer answer--install">
           <figcaption>Cargo.toml</figcaption>
 <pre><code><span class="t-h">[dependencies]</span>
-hicli = <span class="t-s">"0.9"</span></code></pre>
+hicli = <span class="t-s">"0.10"</span></code></pre>
         </figure>
 
         <ul class="links" aria-label="Project links">
@@ -138,7 +138,7 @@ hicli = <span class="t-s">"0.9"</span></code></pre>
           <li><a class="btn" href="https://crates.io/crates/hicli">crates.io</a></li>
           <li><a class="btn" href="https://github.com/johlrogge/hicli">GitHub</a></li>
         </ul>
-        <p class="fineprint">0.9, pre-1.0: a minor version may break things, and every break is listed in the changelog. MSRV: Rust 1.99.</p>
+        <p class="fineprint">0.10, pre-1.0: a minor version may break things, and every break is listed in the changelog. MSRV: Rust 1.99.</p>
       </div>
 
       <p class="cover__authors">#[command] <span aria-hidden="true">•</span> #[group] <span aria-hidden="true">•</span> app!</p>
@@ -1211,6 +1211,7 @@ Usage: playr ping</code></pre>
             <li><code>cli! { … }</code> turns the words you would type into an argv, and <code>cli_test!</code> writes one <code>#[test]</code> per line.</li>
             <li><code>App::parse</code> returns the parsed globals and the selected command, or a <code>Stop</code>: a <code>UsageError</code> (exit 2) or output such as <code>--help</code> (exit 0).</li>
             <li><code>App::run_with_args</code> runs everything and returns the exit code that <code>main</code> would.</li>
+            <li><code>App::run_captured</code> is the same run, and returns a <code>Captured</code>: <code>code()</code>, and what hicli printed, <code>stdout()</code> and <code>stderr()</code>.</li>
             <li><code>App::complete</code> returns what the shell would offer.</li>
             <li>Commands are ordinary functions, so you can call them directly.</li>
           </ul>

@@ -1,8 +1,9 @@
 # Feature & Release Workflow
 
-hicli uses git flow with a multi-agent workflow for both feature development and
-releases (inherited from metadev — see metadev's own `RELEASING.md` for the source of
-this template).
+hicli uses git flow. The coordinator (the main session) runs the git flow
+commands itself; the `product-owner`, `architect`, `minion` and `reviewer`
+agents in `.claude/agents/` (copied unchanged from Ludwig's templates) do the
+scoping, design, building and review (`CLAUDE.md`, "Coordinator").
 
 ## Branch Model
 
@@ -77,50 +78,40 @@ Rules:
 
 ## Feature Workflow
 
-New features go through a design-implement-review loop before release.
-
-1. **product-owner** — prioritize and scope the feature on the roadmap
-   > "Should we add X? Where does it fit in the roadmap?"
-
-2. **release-manager** — start the feature branch
-   > "Start feature <name>"
-
-3. **architect** — design the feature; produce a task breakdown for minions
-   > "Design the implementation for <feature>"
-   The architect produces clear, scoped tasks — one per minion. Architectural
-   decisions must stay consistent with `docs/PLAN.md`; if a feature requires
-   deviating from `docs/PLAN.md`, that document gets updated first.
-
-4. **code-minions** — implement in parallel, one task each
-   > Spawn multiple minions simultaneously with different task descriptions.
-   Each minion: writes a failing test → implements → runs checks → reports back.
-
-5. **architect** — review all minion output
-   > "Review the changes from <minion tasks>"
-   - If approved: says COMMIT with a suggested message
-   - If changes needed: dispatches minions again with specific fix instructions
-   - Loop until approved
-
-6. **commit** — commit the approved changes
-   > Invoked by the orchestrator when architect approves
-
-7. **release-manager** — finish the feature branch
-   > "Finish feature <name>"
+1. **product-owner** scopes the slice against `VISION.md` and `ROADMAP.md`; the
+   operator OKs the plan before it is built.
+2. **architect** designs it against `docs/PLAN.md` and the ADRs, and splits it into
+   briefs. If the feature must deviate from `docs/PLAN.md`, that document is updated
+   first; a costly choice gets an ADR in `docs/adr/`, written by hand.
+3. The coordinator starts the branch: `git flow feature start <name>`.
+4. **minion**s build the briefs, each in its own worktree on a branch of its own off
+   the feature branch (`feature/<name>-<part>`, named in the brief), test first, and
+   commit their own work once `just check`, `just test` and `just lint` pass. The
+   coordinator merges each into `feature/<name>`.
+5. **reviewer** reads `git diff develop...feature/<name>`; fixes go back to a minion
+   until the verdict is merge.
+6. The coordinator runs `just ci` and finishes the branch:
+   `git flow feature finish <name>`, then removes merged worktrees.
 
 ## Release Checklist
 
-Run these agents in order before cutting a release:
+To cut a release, tell the coordinator: *"Release 0.x.0: follow RELEASING.md's
+release checklist, stop before the push, and show me the result."*
 
-1. **architect** — review all changes since last release
+1. **reviewer** — review everything since the last tag
+   (`git diff v<last>...develop`).
 
-2. **product-owner** — confirm the release delivers intended value
+2. **product-owner** — confirm the release delivers what `ROADMAP.md` promised.
 
-3. **documenter** — update README.md, QUICKREF.md, CHANGELOG.md, docs/PLAN.md **and the
-   promo site (`site/`)** to reflect the release, on the release branch before it is
-   finished. The site deploys from `master`, so it goes live with the release; the
-   checklist for it lives in the documenter skill (`claude/skills/documenter/SKILL.md`)
+3. `git flow release start 0.x.0`.
 
-4. Verify crates.io readiness:
+4. **documenter** — update README.md, QUICKREF.md, CHANGELOG.md, docs/PLAN.md **and the
+   promo site (`site/`)** on the release branch. The site deploys from `master`, so it
+   goes live with the release; its checklist is in the documenter skill
+   (`.claude/skills/documenter/SKILL.md`).
+
+5. Verify crates.io readiness:
+   - `just ci` is green
    - `just publish-dry` succeeds — both crates, in order (see "Two crates, one
      version")
    - `Cargo.toml` metadata (`description`, `license`, `repository`, `readme`,
@@ -128,13 +119,11 @@ Run these agents in order before cutting a release:
      `macros/Cargo.toml`
    - the exact pin in the root `Cargo.toml` matches `macros/Cargo.toml`'s version
    - `rust-version` is the same in both manifests and matches what `README.md` says
-   - both names are still free on crates.io (first release only)
    - `examples/` CLI runs and demonstrates the current API (`just demo --help`)
 
-5. **release-manager** — start and finish the release branch
-   > "Start release 0.x.0" → confirm → "Finish release 0.x.0"
+6. `git flow release finish 0.x.0` — after the operator's OK.
 
-6. **Human** — push to remote and publish
+7. **Operator** — push to remote and publish
    ```
    git push origin master develop --tags
    cargo publish --workspace      # hicli-macros first, then hicli
@@ -142,18 +131,16 @@ Run these agents in order before cutting a release:
 
 ## Hotfix Checklist
 
-1. **release-manager** — start hotfix
-2. **commit** — commit the fix
-3. **release-manager** — finish hotfix (confirm before calling)
-4. **Human** — push and, if the hotfix affects a published version, publish a patch
-   release to crates.io
+1. `git flow hotfix start 0.x.y`
+2. A **minion** commits the fix with its test; **reviewer** reads it.
+3. `git flow hotfix finish 0.x.y` — after the operator's OK.
+4. **Operator** — push and, if the hotfix affects a published version, publish a patch
+   release to crates.io.
 
 ## Notes
 
-- Agents never push or publish to crates.io — that always stays with the human
-- Always confirm with release-manager before finishing a release or hotfix
-- Multiple code-minions can run in parallel on different tasks within the same feature
-- The commit agent invokes the conventional-commits skill for commit message format
-- The architect never writes code — it designs and reviews only
-- `hicli` has no Polylith workspace / profile concerns — it is a plain two-member
-  cargo workspace (`.` and `macros`), published as two crates in one step
+- Agents never push or publish to crates.io: `.claude/settings.json` denies
+  `git push`, and the push and the publish stay with the operator.
+- Commits follow `.claude/skills/conventional-commits/SKILL.md`.
+- `hicli` is a plain two-member cargo workspace (`.` and `macros`), published as two
+  crates in one step.

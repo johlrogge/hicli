@@ -87,16 +87,6 @@ impl Stop {
             Stop::Output(f) => f,
         }
     }
-
-    /// Print to the right stream, through `bpaf`'s `print_message` — its one
-    /// coloured path (ADR-015). A usage error prints its whole explanation,
-    /// prefixed `Error: `; output prints as `bpaf` would.
-    pub(crate) fn print(&self) {
-        match self {
-            Stop::Usage(e) => ParseFailure::Stderr(e.doc()).print_message(help::WIDTH),
-            Stop::Output(f) => f.print_message(help::WIDTH),
-        }
-    }
 }
 
 /// A usage error from a parse: `bpaf`'s sentence, and what hicli knows about
@@ -209,7 +199,7 @@ impl UsageError {
         &self.0.original
     }
 
-    /// The whole explanation, styled: what [`Stop::print`] prints.
+    /// The whole explanation, styled: what a run prints after `Error: `.
     pub(crate) fn doc(&self) -> Doc {
         let p = &self.0;
         let ParseFailure::Stderr(msg) = &p.original else {

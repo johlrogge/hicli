@@ -10,13 +10,17 @@
 //!   value's items look like, and whether one of them is a positional —
 //!   `bpaf`'s `Meta` is documented as not part of its public API.
 //!
+//! And one kind is written as `bpaf` would write it (ADR-023): what
+//! `print_message` adds around a failure's text ([`printed`]), so a captured
+//! run reads as a printed one.
+//!
 //! Neither the trail nor a usage line hicli prints reads text: both are
 //! recorded from the parser tree (`src/command.rs`). Re-styling hicli's own
 //! usage line (`help::styled`/`layout`, the bpaf#471 workaround) is not
 //! interpretation, and stays in `src/help.rs`.
 
 use bpaf::doc::{Doc, Style};
-use bpaf::Parser;
+use bpaf::{ParseFailure, Parser};
 use std::cell::RefCell;
 
 /// A usage error's message as `bpaf` rendered it: `Doc::monochrome(true)` of
@@ -45,6 +49,28 @@ impl BpafMessage {
     pub(crate) fn expects(&self, item: &str) -> bool {
         let first = self.0.lines().next().unwrap_or("");
         first.starts_with("expected ") && first.contains(&format!("`{item}`"))
+    }
+}
+
+/// The stream `print_message` writes to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stream {
+    Stdout,
+    Stderr,
+}
+
+/// What `f.print_message(help::WIDTH)` writes, and where, without colour:
+/// help and version followed by a newline (`println!`), a completion payload
+/// as it is (`print!`), an error prefixed `Error: ` and followed by a newline
+/// (`eprintln!`).
+///
+/// Byte for byte what is printed to a pipe, because `bpaf`'s monochrome
+/// rendering wraps at `help::WIDTH` — pinned in `tests/bpaf_contract.rs`.
+pub(crate) fn printed(f: &ParseFailure) -> (Stream, String) {
+    match f {
+        ParseFailure::Stdout(doc, full) => (Stream::Stdout, format!("{}\n", doc.monochrome(*full))),
+        ParseFailure::Completion(payload) => (Stream::Stdout, payload.clone()),
+        ParseFailure::Stderr(doc) => (Stream::Stderr, format!("Error: {}\n", doc.monochrome(true))),
     }
 }
 
@@ -138,6 +164,31 @@ mod tests {
         ] {
             assert!(!has_positional(fragment), "{fragment}");
         }
+    }
+
+    #[test]
+    fn printed_frames_each_failure_as_print_message_does() {
+        let help = ParseFailure::Stdout(Doc::from("help"), false);
+        assert_eq!(printed(&help), (Stream::Stdout, "help\n".to_string()));
+        let completion = ParseFailure::Completion("a\nb\n".into());
+        assert_eq!(printed(&completion), (Stream::Stdout, "a\nb\n".to_string()));
+        let error = ParseFailure::Stderr(Doc::from("boom"));
+        assert_eq!(
+            printed(&error),
+            (Stream::Stderr, "Error: boom\n".to_string())
+        );
+    }
+
+    /// `monochrome` renders at `bpaf`'s own width, `print_message` at
+    /// hicli's: they must agree for a capture to be what is printed. This
+    /// pins the agreement, against the real `help::WIDTH`; which width bpaf
+    /// chose is a bpaf fact, pinned in `tests/bpaf_contract.rs`.
+    #[test]
+    fn monochrome_renders_at_hicli_width() {
+        let doc = Doc::from(["word"; 40].join(" ").as_str());
+        let width = crate::help::WIDTH;
+        assert_eq!(doc.monochrome(true), format!("{doc:width$}"));
+        assert_ne!(doc.monochrome(true), format!("{doc:10000}"), "it wraps");
     }
 
     #[test]

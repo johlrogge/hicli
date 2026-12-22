@@ -1,5 +1,5 @@
 # hicli — dev task runner. Mirrors what CI runs; keep in sync with
-# CLAUDE.md's "Conventions" section.
+# CLAUDE.md's "Commands" section.
 
 default:
     @just --list
@@ -11,6 +11,12 @@ build:
 [group: 'dev']
 test:
     cargo test --workspace
+
+# The plan: the goal tree, what is done and what to work on next.
+# `just spec --emit goals`, `just spec --emit mermaid`.
+[group: 'dev']
+spec *args:
+    cargo test --test spec -- {{ args }}
 
 [group: 'qa']
 clippy:
@@ -28,6 +34,16 @@ fmt-check:
 [group: 'qa']
 check-no-default:
     cargo check --workspace --all-targets --no-default-features
+
+# Type-check everything, with the default features and without them.
+[group: 'qa']
+check:
+    cargo check --workspace --all-targets
+    cargo check --workspace --all-targets --no-default-features
+
+# Formatting and clippy, as CI wants them.
+[group: 'qa']
+lint: fmt-check clippy
 
 [group: 'qa']
 ci: fmt-check clippy check-no-default test
@@ -81,3 +97,7 @@ doc:
 [group: 'maintenance']
 clean:
     cargo clean
+
+# List local issues; `just issues --all` includes done ones
+issues *args:
+    @ludwig issues {{args}}

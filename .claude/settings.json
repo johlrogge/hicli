@@ -1,0 +1,36 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(just)",
+      "Bash(just --list)",
+      "Bash(just build)",
+      "Bash(just check)",
+      "Bash(just test)",
+      "Bash(just test:*)",
+      "Bash(just lint)",
+      "Bash(just clippy)",
+      "Bash(just fmt)",
+      "Bash(just fmt-check)",
+      "Bash(just check-no-default)",
+      "Bash(just ci)",
+      "Bash(just doc)",
+      "Bash(just ui-bless)",
+      "Bash(just demo:*)",
+      "Bash(just demo-files:*)",
+      "Bash(just publish-dry:*)",
+      "Bash(just issues:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git branch --show-current)",
+      "Bash(git rev-parse:*)",
+      "Bash(git worktree list)",
+      "Bash(ludwig:*)"
+    ],
+    "deny": [
+      "Bash(git push)",
+      "Bash(git push:*)"
+    ]
+  }
+}

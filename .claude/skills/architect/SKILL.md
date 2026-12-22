@@ -1,3 +1,8 @@
+---
+name: architect
+description: "hicli project context for the architect — the function-first Command/Invocation model, crate layout, design contracts, and delegation workflow."
+---
+
 # hicli — architect context
 
 `hicli` is a standalone, crates.io-publishable Rust **library crate** (not Polylith,
@@ -314,7 +319,7 @@ and a `Choice`'s names in its help row (ADR-018, from mdma-cli's validated newty
 context needed no API (ADR-014); composed structs, `Option<T>` guarded by `Arg::OPTIONAL`, and
 `env` (ADR-019, from globals — the last `#[derive(Bpaf)]` a user needed — and mdma-cli's
 composites). **The bar for adding more is our own analysis of real consumer code**: study how
-mdma-cli, moniker and ctx use hicli and look for redundancy, weak expressiveness and
+mdma-cli and ctx use hicli and look for redundancy, weak expressiveness and
 inconsistency. Don't wait for a consumer to ask ("a faster horse"); a clean migration is not
 evidence there is nothing to improve. Every proposal points at concrete consumer code it makes
 better, with a before/after.
@@ -334,14 +339,15 @@ front-load any of these — earn them. API surface should be minimal and hard to
 ## Delegation workflow
 
 The architect is **read-only**: review and advise, never edit. Implementation goes to
-**code-minions**; multiple can run in parallel on disjoint files. When a change is
+**minions**, as self-contained briefs; several can run in parallel on disjoint files. When a change is
 significant enough to warrant a recorded decision, say "this warrants an ADR" (ADRs live
 under `docs/adr/`).
 
 ## Rust specifics
 
-Standard rust-architect references apply — especially `type-driven-design.md`,
-`error-handling.md`, `testing.md`, `patterns.md`, and `lifetimes.md` (loaded on demand by
-the agent). `async-tokio.md`, `embedded.md`, `ecs-beyond-games.md`, and `polylith.md` are
-not applicable to this crate. Run `clippy_new_warnings` at the start of any Rust review;
-the crate builds/tests via `just ci` (fmt-check + clippy `-D warnings` + tests).
+Standard rust-architect references apply (`.claude/skills/rust-architect/references/`) —
+especially `type-driven-design.md`, `error-handling.md`, `testing.md`, `patterns.md`, and
+`lifetimes.md`; read the ones a design touches, not all of them. `async-tokio.md`, `embedded.md`, `ecs-beyond-games.md`, and `polylith.md` are
+not applicable to this crate. The crate checks with `just check`, `just lint` and
+`just test`, and `just ci` runs them all as CI would (fmt-check, clippy `-D warnings`,
+the `--no-default-features` check, tests).

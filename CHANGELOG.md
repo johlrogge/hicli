@@ -9,6 +9,29 @@ Before 1.0, a minor version may carry breaking changes; they are listed under
 
 ## [Unreleased]
 
+## [0.10.0] — 2026-12-22
+
+Testing a CLI built on hicli in-process. Nothing here is breaking.
+
+### Added
+
+- `App::run_captured(args, mk_ctx)` runs the same pipeline as `run_with_args` and
+  returns a `Captured` instead of printing: `code()`, `stdout()` and `stderr()`,
+  byte for byte what `run` prints to a pipe, never coloured (#14, ADR-023). A
+  command's `Failure`, the usage line a `Failure::Usage` ends with, and a
+  `mk_ctx` failure are now assertable as text. A command's own output is not
+  captured; let the context own the writer (QUICKREF §10).
+
+### Documentation
+
+- A command tested end to end against a fake backend: the context owns the
+  backend and the writer, a test swaps both and asserts what the command wrote,
+  what hicli printed and the exit code (QUICKREF §10, #43).
+- Testing an `env = "VAR"` option without `set_var`: type the flag for the value,
+  read `[env:VAR: N/A]` in `--help` for the wiring; a test that needs the
+  environment goes alone in its own test binary (QUICKREF §10, #46). bpaf's two
+  help-line forms for an env option are pinned in the bpaf contract tests.
+
 ## [0.9.0] — 2026-12-05
 
 ### Breaking

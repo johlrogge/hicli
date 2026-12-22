@@ -40,7 +40,8 @@
 //!   drive the whole app with no process side effects, and
 //!   [`App::run_with_args`] drives the whole run path — parse, remap, `mk_ctx`,
 //!   the command, exit code — returning the code instead of touching the
-//!   process, so `App::run` itself is covered by ordinary tests. The [`cli!`] /
+//!   process, so `App::run` itself is covered by ordinary tests;
+//!   [`App::run_captured`] returns what that run printed, as a [`Captured`]. The [`cli!`] /
 //!   [`cli_test!`] macros let tests read like the terminal.
 //! - **Errors that answer themselves.** A usage error is a [`UsageError`]
 //!   (ADR-021): `bpaf`'s message, then — on a line of its own, when `bpaf`
@@ -1047,6 +1048,7 @@ mod bpaf_text;
 mod choice;
 mod command;
 mod completion;
+mod ending;
 mod external;
 mod help;
 mod invocation;
@@ -1084,6 +1086,7 @@ pub use command::{
 #[allow(deprecated)]
 pub use completion::UnknownShell;
 pub use completion::{completion_script, Shell};
+pub use ending::Captured;
 pub use external::{ArgSchema, ArgSpec, ExternalCommand};
 pub use invocation::Invocation;
 pub use outcome::{Failure, IntoOutcome, Outcome, Success};
