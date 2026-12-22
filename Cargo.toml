@@ -62,9 +62,18 @@ eyre = "0.6"
 # `examples/playr.rs` shows a command returning `color_eyre::Result` (README).
 # It uses only `Result` and `WrapErr`, so the span-trace defaults stay off.
 color-eyre = { version = "0.6", default-features = false }
+# The plan for the current milestone is a mikado-test specification,
+# `tests/spec.rs` (docs/PLANNING.md).
+mikado-test = "0.4"
 
 [lints]
 workspace = true
+
+# The plan: a mikado-test specification, run by its own harness, so
+# `cargo test` runs it beside the libtest targets (docs/PLANNING.md).
+[[test]]
+name = "spec"
+harness = false
 
 [[example]]
 name = "demo"
