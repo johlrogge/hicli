@@ -3,8 +3,8 @@
 //!
 //! Each expectation is built from a seam that does not print (`App::parse`'s
 //! `Stop`) plus `print_message`'s framing (`Error: `, the trailing newline),
-//! or spelled out where the text is stable. Colour is never part of it, so
-//! this passes with and without the `color` feature.
+//! or spelled out where the text is stable. A capture is rendered monochrome,
+//! so what it holds does not depend on the `color` feature.
 
 use hicli::bpaf::pure;
 use hicli::{app, cli, command, App, Arg, Failure, Stop, Success};

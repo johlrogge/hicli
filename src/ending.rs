@@ -18,8 +18,9 @@ use bpaf::ParseFailure;
 pub(crate) enum Ending {
     /// A [`Success`](crate::Success): its code, and not a word.
     Quiet(u8),
-    /// `bpaf`'s help, version or completion output, as it came: exit `0`.
-    Stdout(ParseFailure),
+    /// `bpaf`'s help, version or completion output, as it came, and its exit
+    /// code ([`Stop::exit_code`]).
+    Stdout(ParseFailure, u8),
     /// An error document, printed `Error: …`, and its exit code.
     Stderr(Doc, u8),
 }
@@ -36,15 +37,14 @@ impl Ending {
         let code = stop.exit_code();
         match stop {
             Stop::Usage(e) => Ending::Stderr(e.doc(), code),
-            Stop::Output(f) => Ending::Stdout(f),
+            Stop::Output(f) => Ending::Stdout(f, code),
         }
     }
 
     /// The exit code the run ends with.
     fn code(&self) -> u8 {
         match self {
-            Ending::Quiet(code) | Ending::Stderr(_, code) => *code,
-            Ending::Stdout(_) => 0,
+            Ending::Quiet(code) | Ending::Stdout(_, code) | Ending::Stderr(_, code) => *code,
         }
     }
 
@@ -53,7 +53,7 @@ impl Ending {
     fn into_bpaf(self) -> Option<ParseFailure> {
         match self {
             Ending::Quiet(_) => None,
-            Ending::Stdout(f) => Some(f),
+            Ending::Stdout(f, _) => Some(f),
             Ending::Stderr(doc, _) => Some(ParseFailure::Stderr(doc)),
         }
     }

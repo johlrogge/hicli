@@ -180,7 +180,9 @@ mod tests {
     }
 
     /// `monochrome` renders at `bpaf`'s own width, `print_message` at
-    /// hicli's: they must agree for a capture to be what is printed.
+    /// hicli's: they must agree for a capture to be what is printed. This
+    /// pins the agreement, against the real `help::WIDTH`; which width bpaf
+    /// chose is a bpaf fact, pinned in `tests/bpaf_contract.rs`.
     #[test]
     fn monochrome_renders_at_hicli_width() {
         let doc = Doc::from(["word"; 40].join(" ").as_str());
