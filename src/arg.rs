@@ -85,9 +85,18 @@
 //!   `None` — a completer always has an answer without them;
 //! - **one parse at a time.** Every parse starts with nothing recorded, so
 //!   nothing leaks from one parse into the next, and the values are dropped
-//!   when it ends;
+//!   when it ends. An App's parser mounted as a command of another App
+//!   ([`App::into_parser`](crate::App::into_parser)) is part of the outer
+//!   parse and sees what it recorded; an App parsed from inside a completer
+//!   is a parse of its own;
 //! - **the last write wins.** A type parsed twice in one parse is seen as its
 //!   last value.
+//!
+//! **Recording costs a clone.** Every spelled and composed derived type that
+//! is `Clone` clones its value each time it parses — on every parse, a run
+//! included, not only when completing. A composite's fields are cloned twice:
+//! once as themselves, once inside the composite's clone. The clones live
+//! until the parse ends. To opt a type out, do not derive `Clone` on it.
 //!
 //! ```
 //! use hicli::bpaf::{long, Parser};
@@ -524,8 +533,9 @@ pub fn remember<T: Arg + Clone + 'static>(parser: impl Parser<T>) -> impl Parser
 /// `D`'s parser must be wrapped in [`remember`] for there to be anything to
 /// read. `None` means `D` was not parsed in this parse: left out, not
 /// parsable, or after the word being completed — see
-/// [When a completer fires](crate::arg#when-a-completer-fires). `f` must not
-/// parse: what was recorded is borrowed while it runs.
+/// [When a completer fires](crate::arg#when-a-completer-fires). Nothing is
+/// borrowed while `f` runs, so `f` may itself parse — another App's
+/// [`complete`](crate::App::complete), say, which sees nothing of this parse.
 ///
 /// ```
 /// use hicli::bpaf::{long, Parser};

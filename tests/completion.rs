@@ -504,4 +504,140 @@ mod derived {
         assert_eq!(secrets.token.map(|t| t.0).as_deref(), Some("t"));
         assert_eq!(app().complete(cli! { --token t play "" }), ["none"]);
     }
+
+    /// The node this parse recorded, before and after running a whole other
+    /// App's completion from inside this completer.
+    fn through_another(_: &str, node: Option<&Node>) -> Vec<(String, Option<String>)> {
+        let before = node.map_or("none".to_string(), |n| n.0.clone());
+        let inner = mdma().complete(cli! { --node b play "" }).join("+");
+        let after = hicli::earlier(|n: Option<&Node>| n.map_or("none".into(), |n| n.0.clone()));
+        vec![(format!("{before}/{inner}/{after}"), None)]
+    }
+
+    /// A word completed by a completer that parses
+    #[derive(Debug, Arg)]
+    #[arg(positional = "WORD", complete = through_another)]
+    pub struct Nested(String);
+
+    /// complete through another app
+    #[command]
+    pub fn relay(word: Nested, ctx: &Ctx) {
+        let _ = (word.0, ctx);
+    }
+
+    #[test]
+    fn a_completer_may_parse_and_each_parse_sees_its_own_values() {
+        let app = || -> App<Globals, Ctx> {
+            app! { globals: <Globals as Arg>::parser(), commands: [relay] }
+        };
+        // The inner App saw its own `b`; the outer value survived it.
+        assert_eq!(app().complete(cli! { --node a relay "" }), ["a/blues/a"]);
+    }
+
+    /// The tree mounted as a command of another App: one parse, so its
+    /// completers see the outer `--node`.
+    #[test]
+    fn an_app_mounted_in_another_sees_the_outer_globals() {
+        let outer = || -> App<Globals, Ctx> {
+            let inner = App::<(), Ctx>::new(pure(()))
+                .commands(hicli::commands![play])
+                .into_parser();
+            App::new(<Globals as Arg>::parser()).command(hicli::command(
+                "inner",
+                "an inner app",
+                inner.command("run"),
+                |_, _: &Ctx| {},
+            ))
+        };
+        assert_eq!(
+            outer().complete(cli! { --node a inner run play "" }),
+            ["alpha", "anthem"]
+        );
+        assert_eq!(outer().complete(cli! { inner run play "" }), ["none"]);
+    }
+
+    /// A colour: a one-argument completer of `&'static str`s.
+    fn colours(word: &str) -> Vec<(&'static str, Option<&'static str>)> {
+        ["red", "rose"]
+            .into_iter()
+            .filter(|c| c.starts_with(word))
+            .map(|c| (c, Some("a colour")))
+            .collect()
+    }
+
+    /// A colour
+    #[derive(Debug, Arg)]
+    #[arg(positional = "COLOUR", complete = colours)]
+    pub struct Colour(String);
+
+    /// paint
+    #[command]
+    pub fn paint(colour: Colour, ctx: &Ctx) {
+        let _ = (colour.0, ctx);
+    }
+
+    #[test]
+    fn a_word_completer_of_static_strs_still_works() {
+        let app = || -> App<(), Ctx> {
+            app! { globals: pure(()), commands: [paint] }
+        };
+        assert_eq!(app().complete(cli! { paint r }), ["red", "rose"]);
+    }
+}
+
+/// A value whose `Drop` reads what was recorded: replacing it, or forgetting
+/// it, must not run that `Drop` while the record is borrowed.
+#[derive(Clone)]
+pub struct Noisy(String);
+
+impl Drop for Noisy {
+    fn drop(&mut self) {
+        let _ = earlier(|n: Option<&Noisy>| n.map(|n| n.0.len()));
+    }
+}
+
+impl Arg for Noisy {
+    fn parser() -> impl Parser<Self> {
+        remember(positional::<String>("N").map(Noisy))
+    }
+}
+
+/// take two noisy values
+#[command]
+pub fn pair(a: Noisy, b: Noisy, ctx: &Ctx) {
+    let _ = (&a.0, &b.0, ctx);
+}
+
+#[test]
+fn a_recorded_values_drop_may_read_what_was_recorded() {
+    let app = || -> App<(), Ctx> {
+        app! { globals: pure(()), commands: [pair] }
+    };
+    // The second `Noisy` replaces the first; the parse's end forgets both.
+    app().parse(cli! { pair x y }).expect("parses");
+    assert!(earlier(|n: Option<&Noisy>| n.is_none()));
+}
+
+/// After an `Id`: reads it, and bpaf-mode types record nothing.
+fn after_id(_: &str, id: Option<&Id>) -> Vec<Candidate> {
+    vec![(id.map_or("none".into(), |i| i.0.clone()), None)]
+}
+
+/// A word after an id
+#[derive(Debug, Arg)]
+#[arg(positional = "NOTE", complete = after_id)]
+pub struct Note(String);
+
+/// note on a person
+#[command]
+pub fn annotate(id: Id, note: Note, ctx: &Ctx) {
+    let _ = (id, note.0, ctx);
+}
+
+#[test]
+fn a_bpaf_mode_type_records_nothing() {
+    let app = || -> App<(), Ctx> {
+        app! { globals: pure(()), commands: [annotate] }
+    };
+    assert_eq!(app().complete(cli! { annotate alice "" }), ["none"]);
 }

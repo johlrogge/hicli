@@ -69,10 +69,11 @@
 //! so the derive writes one call, `Complete::complete(&f, word)`, for either.
 
 use std::any::{Any, TypeId};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::OsStr;
 use std::fmt::{self, Display};
 use std::marker::PhantomData;
+use std::rc::Rc;
 use std::str::FromStr;
 
 use bpaf::doc::{Doc, Style};
@@ -459,43 +460,108 @@ where
 
 thread_local! {
     /// The value of each argument type parsed since the last [`forget_seen`],
-    /// keyed by its type; the last write wins.
-    static SEEN: RefCell<Vec<(TypeId, Box<dyn Any>)>> = const { RefCell::new(Vec::new()) };
+    /// keyed by its type; the last write wins. Shared (`Rc`), so a reader
+    /// clones it out and nothing is borrowed while a completer runs.
+    static SEEN: RefCell<Vec<(TypeId, Rc<dyn Any>)>> = const { RefCell::new(Vec::new()) };
+
+    /// How many top-level parsers are being evaluated, one inside the other:
+    /// only the outermost starts with nothing recorded.
+    static DEPTH: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Record `value` as the one of its type seen in this parse, replacing an
 /// earlier one.
 pub(crate) fn record_seen<T: 'static>(value: T) {
-    SEEN.with(|s| {
+    let id = TypeId::of::<T>();
+    let value: Rc<dyn Any> = Rc::new(value);
+    let replaced = SEEN.with(|s| {
         let mut s = s.borrow_mut();
-        let id = TypeId::of::<T>();
         match s.iter_mut().find(|(t, _)| *t == id) {
-            Some(slot) => slot.1 = Box::new(value),
-            None => s.push((id, Box::new(value))),
+            Some(slot) => Some(std::mem::replace(&mut slot.1, value)),
+            None => {
+                s.push((id, value));
+                None
+            }
         }
     });
+    // Dropped after the borrow ends: a value's `Drop` may read what was seen.
+    drop(replaced);
 }
 
-/// Borrow the value of type `T` recorded since the last [`forget_seen`].
+/// Hand `f` the value of type `T` recorded since the last [`forget_seen`].
+///
+/// The value is cloned out (an `Rc`) before `f` runs, so `f` may parse —
+/// another App's `complete` inside a completer — without a borrow conflict.
 pub(crate) fn with_seen<T: 'static, R>(f: impl FnOnce(Option<&T>) -> R) -> R {
-    SEEN.with(|s| {
-        let s = s.borrow();
-        let id = TypeId::of::<T>();
-        let seen = s
+    let id = TypeId::of::<T>();
+    let seen = SEEN.with(|s| {
+        s.borrow()
             .iter()
             .find(|(t, _)| *t == id)
-            .and_then(|(_, v)| v.downcast_ref::<T>());
-        f(seen)
-    })
+            .map(|(_, v)| Rc::clone(v))
+    });
+    f(seen.as_deref().and_then(|v| v.downcast_ref::<T>()))
 }
 
-/// Forget every recorded value: the head of every parse, and its end, so a
-/// value is seen only by the parse that recorded it and not kept alive after.
+/// Forget every recorded value, so a value is seen only by the parse that
+/// recorded it and not kept alive after.
 pub fn forget_seen() {
     // Taken out before it is dropped, so a value's `Drop` never runs with the
     // list borrowed.
     let seen = SEEN.with(|s| std::mem::take(&mut *s.borrow_mut()));
     drop(seen);
+}
+
+/// The head of a top-level parser's evaluation: the outermost one starts
+/// with nothing recorded; one nested inside it (an App's parser mounted as a
+/// command of another) keeps what the outer one recorded.
+pub(crate) fn enter_parser() {
+    let depth = DEPTH.with(|d| d.replace(d.get() + 1));
+    if depth == 0 {
+        forget_seen();
+    }
+}
+
+/// The end of a top-level parser's evaluation, after [`enter_parser`].
+pub(crate) fn leave_parser() {
+    DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+}
+
+/// One parse through an App's entry point (`parse`, `complete`, a run): it
+/// starts with nothing recorded and forgets it all when dropped. One begun
+/// while another is being evaluated — a completer calling another App's
+/// `complete` — sets the outer one's values aside and gives them back, so
+/// neither sees the other's. Restoring the depth on drop also heals it after
+/// a panic mid-evaluation.
+pub(crate) struct ParseScope {
+    depth: usize,
+    outer: Vec<(TypeId, Rc<dyn Any>)>,
+}
+
+impl ParseScope {
+    /// Begin a parse.
+    pub(crate) fn begin() -> Self {
+        let depth = DEPTH.with(|d| d.replace(0));
+        let outer = SEEN.with(|s| std::mem::take(&mut *s.borrow_mut()));
+        if depth == 0 {
+            // Nothing outer to give back: what a raw parser left is dropped.
+            drop(outer);
+            return ParseScope {
+                depth,
+                outer: Vec::new(),
+            };
+        }
+        ParseScope { depth, outer }
+    }
+}
+
+impl Drop for ParseScope {
+    fn drop(&mut self) {
+        let outer = std::mem::take(&mut self.outer);
+        let ours = SEEN.with(|s| std::mem::replace(&mut *s.borrow_mut(), outer));
+        DEPTH.with(|d| d.set(self.depth));
+        drop(ours);
+    }
 }
 
 thread_local! {
