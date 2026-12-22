@@ -1,3 +1,8 @@
+---
+name: architect
+description: "hicli project context for the architect — the function-first Command/Invocation model, crate layout, design contracts, and delegation workflow."
+---
+
 # hicli — architect context
 
 `hicli` is a standalone, crates.io-publishable Rust **library crate** (not Polylith,
@@ -334,7 +339,7 @@ front-load any of these — earn them. API surface should be minimal and hard to
 ## Delegation workflow
 
 The architect is **read-only**: review and advise, never edit. Implementation goes to
-**code-minions**; multiple can run in parallel on disjoint files. When a change is
+**minions**, as self-contained briefs; several can run in parallel on disjoint files. When a change is
 significant enough to warrant a recorded decision, say "this warrants an ADR" (ADRs live
 under `docs/adr/`).
 
@@ -343,5 +348,6 @@ under `docs/adr/`).
 Standard rust-architect references apply — especially `type-driven-design.md`,
 `error-handling.md`, `testing.md`, `patterns.md`, and `lifetimes.md` (loaded on demand by
 the agent). `async-tokio.md`, `embedded.md`, `ecs-beyond-games.md`, and `polylith.md` are
-not applicable to this crate. Run `clippy_new_warnings` at the start of any Rust review;
-the crate builds/tests via `just ci` (fmt-check + clippy `-D warnings` + tests).
+not applicable to this crate. The crate checks with `just check`, `just lint` and
+`just test`, and `just ci` runs them all as CI would (fmt-check, clippy `-D warnings`,
+the `--no-default-features` check, tests).

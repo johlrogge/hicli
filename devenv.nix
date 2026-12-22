@@ -1,4 +1,4 @@
-{ metadevLib, pkgs, ... }:
+{ pkgs, inputs, ... }:
 {
   # hicli — CLI-enable your code. A crates.io-publishable framework for building
   # modular CLIs: one subcommand is a documented function (`#[command]`), a group
@@ -8,27 +8,8 @@
   # hand-written dispatch match. Built on `bpaf` (parser-as-value combinators),
   # which hicli re-exports.
   #
-  # Shared Claude Code agents + MCP tools come from metadev (imported in
-  # devenv.yaml).
-  #
-  # The metadev SSH MCP (and other metadev tooling) keys off METADEV_PROJECT to
-  # find this project's config under ~/.metadev/projects/<project>/. Set here so
-  # it is present for every shell and for the MCP servers launched from it.
-  # (Takes effect on the next devenv shell / session restart.)
-  env.METADEV_PROJECT = "hicli";
-
-  # hicli is a plain two-member cargo workspace, not a Polylith one: no
-  # cargo-polylith, polylith agent or polylith MCP tools.
-  metadev.polylith.enable = false;
-
-  # Project-specific skill; the source lives outside the generated .claude/.
-  claude.code.skills.architect = metadevLib.skillFromDir ./claude/skills/architect {
-    description = "hicli project context for the architect — the function-first Command/Invocation model, crate layout, design contracts, and delegation workflow.";
-  };
-
-  claude.code.skills.documenter = metadevLib.skillFromDir ./claude/skills/documenter {
-    description = "hicli's documentation targets for the documenter — README, QUICKREF, CHANGELOG, PLAN and the promo site — and what each release must update.";
-  };
+  # Claude Code's agents, skills and settings are plain files under `.claude/`,
+  # committed; nothing here generates them.
 
   # Stable toolchain only — hicli targets crates.io and stable-Rust
   # consumers (mdma-cli, ctx). No nightly features.
@@ -39,10 +20,13 @@
     components = [ "rustc" "cargo" "clippy" "rustfmt" "rust-analyzer" ];
   };
 
-  # `just` runs the recipes below; also exposed to agents via the metadev
-  # `just` MCP server.
+  # What a session runs: git and git-flow for branches, `just` for the
+  # recipes, and Claude Code itself.
   packages = with pkgs; [
+    git
+    gitflow
     just
+    inputs.claude-code-nix.packages.${pkgs.stdenv.hostPlatform.system}.default
   ];
 
   # Ludwig as it was last built in its own repo, until it is a package of its own.

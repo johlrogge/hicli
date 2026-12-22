@@ -61,7 +61,8 @@ replacement. The essentials are split across these releases:
   command's usage line, did-you-mean at every level (#15), `missing = "…"` hints
   (#35), the compile-time positionals-last check (#11, ADR-022), and a lone
   composed parameter drops its heading (#45, part 1).
-- **0.10 (planned), testing:** #43 and #14; consider #44 (mikado-test) there.
+- **0.10 (planned), testing:** #43 and #14, planned with mikado-test (#44,
+  `docs/PLANNING.md`).
 - **Unscheduled:** owned command names (#10), globals-aware completion (#13),
   and the nice-to-haves #14, #16–#18.
 
