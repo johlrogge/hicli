@@ -1,0 +1,10 @@
+error[E0277]: `for<'a, 'b> fn(&'a str, Option<&'b String>) -> Vec<(String, Option<String>)> {tracks}` is not a completer: `complete = f` takes `fn(&str) -> Vec<Candidate>`, or `fn(&str, Option<&D>) -> Vec<Candidate>` to read an earlier argument `D`
+  --> tests/ui/arg_complete_earlier_not_an_arg.rs:12:40
+   |
+12 | #[arg(positional = "TRACK", complete = tracks)]
+   |                                        ^^^^^^ expected `fn(&str)` or `fn(&str, Option<&D>)` with `D: Arg + Clone`
+   |
+   = help: the trait `hicli::__private::Complete<_>` is not implemented for fn item `for<'a, 'b> fn(&'a str, Option<&'b String>) -> Vec<(String, Option<String>)> {tracks}`
+   = note: the first parameter is the word as typed so far, `&str` — never the parsed value
+   = note: the second, if any, is `Option<&D>` where `D` is an argument type — a type that implements `Arg`, not `String` or another primitive — and is `Clone`, so its value can be recorded when it parses
+   = note: a candidate is `(value, Option<description>)`, both the same `Into<String>` type, such as `String` or `&str`

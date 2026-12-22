@@ -421,7 +421,11 @@ impl<T> Forgets for &Probe<T> {
 /// `Marker` tells the two impls apart — `(M,)` and `(M, D)` — and is always
 /// inferred: a function has one of the two shapes.
 #[diagnostic::on_unimplemented(
-    message = "`{Self}` is not a completer: `complete = f` takes `fn(&str) -> Vec<Candidate>`, or `fn(&str, Option<&D>) -> Vec<Candidate>` to read an earlier argument `D`"
+    message = "`{Self}` is not a completer: `complete = f` takes `fn(&str) -> Vec<Candidate>`, or `fn(&str, Option<&D>) -> Vec<Candidate>` to read an earlier argument `D`",
+    label = "expected `fn(&str)` or `fn(&str, Option<&D>)` with `D: Arg + Clone`",
+    note = "the first parameter is the word as typed so far, `&str` — never the parsed value",
+    note = "the second, if any, is `Option<&D>` where `D` is an argument type — a type that implements `Arg`, not `String` or another primitive — and is `Clone`, so its value can be recorded when it parses",
+    note = "a candidate is `(value, Option<description>)`, both the same `Into<String>` type, such as `String` or `&str`"
 )]
 pub trait Complete<Marker> {
     /// A candidate's value and description.

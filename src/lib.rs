@@ -1178,7 +1178,7 @@ pub use arg::{
 /// | `short = 'c'` | an option's short name, alone or with `long` |
 /// | `metavar = "M"` | an option's value name — required unless the value is a `bool`, which is a switch |
 /// | `env = "VAR"` | an option's environment fallback, shown in help as `[env:VAR: N/A]`; parsed and named like the option; an exported empty variable is unset |
-/// | `complete = f` / `files` / `dirs` | `f` is `fn(&str) -> Vec<Candidate>`, handed the raw word; `files`/`dirs` are the shell's own completion |
+/// | `complete = f` / `files` / `dirs` | `f` is `fn(&str) -> Vec<Candidate>`, handed the raw word, or `fn(&str, Option<&D>) -> Vec<Candidate>`, also handed the argument type `D` parsed earlier ([when a completer fires](crate::arg#when-a-completer-fires)); `files`/`dirs` are the shell's own completion |
 ///
 /// These six keys are all there is: a key is added when our analysis of
 /// consumer code shows it is needed, not before. A fallback is an `Option`

@@ -329,3 +329,179 @@ fn a_completer_reads_its_curried_groups_value() {
     );
     assert_eq!(app().complete(cli! { sites shop open "" }), ["index"]);
 }
+
+// --- the derive records, and a spelled completer reads (#13, #47, ADR-024) ----
+//
+// mdma's shape: `--node` is a spelled option inside the composed globals, and
+// a spelled positional's `complete = f` takes the node as `Option<&Node>`.
+// Nothing here is hand-written: the derive records, the completer names a type.
+
+mod derived {
+    use hicli::bpaf::pure;
+    use hicli::{app, cli, command, App, Arg};
+
+    pub struct Ctx;
+
+    /// The node to run on
+    #[derive(Debug, Clone, Arg)]
+    #[arg(long = "node", metavar = "NODE")]
+    pub struct Node(String);
+
+    /// Global options
+    #[derive(Debug, Clone, Arg)]
+    pub struct Globals {
+        node: Option<Node>,
+    }
+
+    /// The tracks on the node given before this word, or `none`.
+    fn tracks(word: &str, node: Option<&Node>) -> Vec<(String, Option<String>)> {
+        let names: &[&str] = match node.map(|n| n.0.as_str()) {
+            Some("a") => &["alpha", "anthem"],
+            Some(_) => &["blues"],
+            None => &["none"],
+        };
+        names
+            .iter()
+            .filter(|n| n.starts_with(word))
+            .map(|n| ((*n).to_string(), Some("a track".to_string())))
+            .collect()
+    }
+
+    /// A track
+    #[derive(Debug, Arg)]
+    #[arg(positional = "TRACK", complete = tracks)]
+    pub struct Track(String);
+
+    /// The albums for the globals as a whole: `unparsed` when they did not
+    /// parse, else the node's.
+    fn albums(_: &str, globals: Option<&Globals>) -> Vec<(&'static str, Option<&'static str>)> {
+        let album = match globals.map(|g| g.node.as_ref().map(|n| n.0.as_str())) {
+            None => "unparsed",
+            Some(None) => "no-node",
+            Some(Some("a")) => "a-side",
+            Some(Some(_)) => "other",
+        };
+        vec![(album, None)]
+    }
+
+    /// An album
+    #[derive(Debug, Arg)]
+    #[arg(positional = "ALBUM", complete = albums)]
+    pub struct Album(String);
+
+    /// play a track
+    #[command]
+    pub fn play(track: Track, ctx: &Ctx) {
+        let _ = (track.0, ctx);
+    }
+
+    /// queue an album
+    #[command]
+    pub fn queue(album: Album, ctx: &Ctx) {
+        let _ = (album.0, ctx);
+    }
+
+    fn mdma() -> App<Globals, Ctx> {
+        app! {
+            globals: <Globals as Arg>::parser(),
+            commands: [play, queue],
+        }
+    }
+
+    #[test]
+    fn a_spelled_completer_reads_the_node_given_before_it() {
+        assert_eq!(
+            mdma().complete(cli! { --node a play "" }),
+            ["alpha", "anthem"]
+        );
+        assert_eq!(mdma().complete(cli! { --node b play "" }), ["blues"]);
+        assert_eq!(mdma().complete(cli! { play "" }), ["none"]);
+        // The completer still filters by the word.
+        assert_eq!(mdma().complete(cli! { --node a play an }), ["anthem"]);
+    }
+
+    #[test]
+    fn a_completer_reads_the_whole_composed_globals() {
+        assert_eq!(mdma().complete(cli! { --node a queue "" }), ["a-side"]);
+        assert_eq!(mdma().complete(cli! { --node z queue "" }), ["other"]);
+        // `Globals` parsed, with no node in it: `Some`, not `None`.
+        assert_eq!(mdma().complete(cli! { queue "" }), ["no-node"]);
+    }
+
+    /// Required globals: they fail without `--node`.
+    #[derive(Debug, Clone, Arg)]
+    pub struct Required {
+        node: Node,
+    }
+
+    /// The take for required globals: `unparsed` when they failed.
+    fn takes(_: &str, g: Option<&Required>) -> Vec<(String, Option<String>)> {
+        let take = g.map_or("unparsed", |g| g.node.0.as_str());
+        vec![(take.to_string(), None)]
+    }
+
+    /// A take
+    #[derive(Debug, Arg)]
+    #[arg(positional = "TAKE", complete = takes)]
+    pub struct Take(String);
+
+    /// record a take
+    #[command]
+    pub fn record(take: Take, ctx: &Ctx) {
+        let _ = (take.0, ctx);
+    }
+
+    #[test]
+    fn a_composite_whose_required_field_failed_is_none() {
+        let app = || -> App<Required, Ctx> {
+            app! { globals: <Required as Arg>::parser(), commands: [record] }
+        };
+        assert_eq!(app().complete(cli! { --node a record "" }), ["a"]);
+        assert_eq!(app().complete(cli! { record "" }), ["unparsed"]);
+    }
+
+    /// tag a track on a node
+    ///
+    /// # Arguments
+    ///
+    /// * `node` - The node to tag the track on
+    #[command]
+    pub fn tag(node: Node, track: Track, ctx: &Ctx) {
+        let _ = (node.0, track.0, ctx);
+    }
+
+    #[test]
+    fn a_parameter_with_an_arguments_override_still_records() {
+        let app = || -> App<(), Ctx> {
+            app! { globals: pure(()), commands: [tag] }
+        };
+        assert_eq!(
+            app().complete(cli! { tag --node a "" }),
+            ["alpha", "anthem"]
+        );
+        // `--node` is required and missing, so bpaf offers it beside the
+        // completer's answer for no node.
+        assert_eq!(app().complete(cli! { tag "" }), ["--node", "none"]);
+    }
+
+    /// A token: not `Clone`, so it is never recorded — and still derives.
+    #[derive(Debug, Arg)]
+    #[arg(long = "token", metavar = "TOKEN")]
+    pub struct Token(String);
+
+    /// Composed of a type that is not `Clone`: not `Clone` itself.
+    #[derive(Debug, Arg)]
+    pub struct Secrets {
+        token: Option<Token>,
+    }
+
+    #[test]
+    fn a_type_that_is_not_clone_parses_and_records_nothing() {
+        let app = || -> App<Secrets, Ctx> {
+            app! { globals: <Secrets as Arg>::parser(), commands: [play] }
+        };
+        let (secrets, _) = app().parse(cli! { --token t play x }).expect("parses");
+        assert_eq!(secrets.token.map(|t| t.0).as_deref(), Some("t"));
+        assert_eq!(app().complete(cli! { --token t play "" }), ["none"]);
+    }
+}

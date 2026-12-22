@@ -67,9 +67,12 @@
 //! [`Arg::parser`]: complete at the **string** level, and validate after —
 //! which is what spelled mode writes for you.
 //!
-//! **A completer may read an earlier argument.** A type whose parser is wrapped
-//! in [`remember`] records each value it parses, and a completer reads it back
-//! by its type with [`earlier`] — `--node prod show <TAB>` completes the jobs
+//! **A completer may read an earlier argument.** A spelled or composed
+//! `#[derive(Arg)]` type that is `Clone` records each value it parses, and a
+//! spelled `complete = f` reads it by naming its type:
+//! `fn(&str, Option<&Node>) -> Vec<Candidate>`. By hand, a type whose parser
+//! is wrapped in [`remember`] records, and a completer reads it back by its
+//! type with [`earlier`] — `--node prod show <TAB>` completes the jobs
 //! on `prod`. What a completer sees follows from how `bpaf` evaluates:
 //!
 //! - **in order, and on.** `bpaf` evaluates the globals, then a curried
