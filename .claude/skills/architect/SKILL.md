@@ -345,9 +345,9 @@ under `docs/adr/`).
 
 ## Rust specifics
 
-Standard rust-architect references apply — especially `type-driven-design.md`,
-`error-handling.md`, `testing.md`, `patterns.md`, and `lifetimes.md` (loaded on demand by
-the agent). `async-tokio.md`, `embedded.md`, `ecs-beyond-games.md`, and `polylith.md` are
+Standard rust-architect references apply (`.claude/skills/rust-architect/references/`) —
+especially `type-driven-design.md`, `error-handling.md`, `testing.md`, `patterns.md`, and
+`lifetimes.md`; read the ones a design touches, not all of them. `async-tokio.md`, `embedded.md`, `ecs-beyond-games.md`, and `polylith.md` are
 not applicable to this crate. The crate checks with `just check`, `just lint` and
 `just test`, and `just ci` runs them all as CI would (fmt-check, clippy `-D warnings`,
 the `--no-default-features` check, tests).

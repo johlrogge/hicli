@@ -83,8 +83,10 @@ Rules:
    briefs. If the feature must deviate from `docs/PLAN.md`, that document is updated
    first; a costly choice gets an ADR in `docs/adr/`, written by hand.
 3. The coordinator starts the branch: `git flow feature start <name>`.
-4. **minion**s build the briefs, each in its own worktree, test first, and commit
-   their own work once `just check`, `just test` and `just lint` pass.
+4. **minion**s build the briefs, each in its own worktree on a branch of its own off
+   the feature branch (`feature/<name>-<part>`, named in the brief), test first, and
+   commit their own work once `just check`, `just test` and `just lint` pass. The
+   coordinator merges each into `feature/<name>`.
 5. **reviewer** reads `git diff develop...feature/<name>`; fixes go back to a minion
    until the verdict is merge.
 6. The coordinator runs `just ci` and finishes the branch:

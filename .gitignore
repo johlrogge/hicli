@@ -1,3 +1,7 @@
 /target
 /.devenv
 /.worktrees
+
+# Claude Code's own: minion worktrees, and per-user permission clicks.
+/.claude/worktrees/
+/.claude/settings.local.json

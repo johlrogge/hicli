@@ -238,5 +238,5 @@ replacement. The essentials are split across these releases:
   "verb" outside ADR-001…006. `VISION.md` refined the same day: "CLI-enable your
   code", hi-fi → hi-cli. Outside the commit, still the owner's: the GitHub repo
   rename (the `repository` URLs already point at `johlrogge/hicli`), the local
-  directory, and moving `~/.metadev/projects/verbandi/` → `hicli/` to match
-  `METADEV_PROJECT`. See `docs/adr/007-hicli-and-the-command-attribute.md`.
+  directory, and moving `~/.metadev/projects/verbandi/` → `hicli/` (moot since
+  hicli left metadev). See `docs/adr/007-hicli-and-the-command-attribute.md`.

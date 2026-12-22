@@ -1,5 +1,5 @@
 # hicli — dev task runner. Mirrors what CI runs; keep in sync with
-# CLAUDE.md's "Conventions" section.
+# CLAUDE.md's "Commands" section.
 
 default:
     @just --list

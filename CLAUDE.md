@@ -150,7 +150,7 @@ Work goes through `just` recipes, the same for humans and agents: `just check`,
 `devenv shell -- just check`. A new recurring task gets a recipe. hicli's own:
 
 - `just ci`: fmt-check, clippy `-D warnings`, the `--no-default-features` check and
-  the tests — what CI runs. Green before any change is called done.
+  the tests — what CI runs.
 - `just ui-bless`: re-record the trybuild snapshots after an intentional change to a
   rejection message; read the diff as the user who hits it.
 - `just demo …`, `just demo-files …`: run the example CLIs.
@@ -208,8 +208,11 @@ subagents for heavy work. Subagents skip this section.
   operator.
 - Get the operator's OK on a slice's plan before building it.
 - `product-owner` scopes and `architect` designs, both against `VISION.md` (and
-  `docs/PLAN.md`; the `architect` skill holds hicli's model). `minion` builds, in its
-  own worktree, and commits its own work. `reviewer` reads the diff before a merge.
+  `docs/PLAN.md`). An architect brief names `.claude/skills/architect/SKILL.md`
+  (hicli's model) and, where they apply, `.claude/skills/rust-architect/references/`.
+  `minion` builds, in its own worktree, on a branch of its own off the feature branch
+  (`feature/<name>-<part>`), and commits its own work; the coordinator merges it into
+  `feature/<name>`. `reviewer` reads the diff before a merge.
   `documenter` updates README, QUICKREF, CHANGELOG, PLAN and `site/` for a release.
 - Briefs are self-contained: goal, files to read, what is ruled out, how to verify.
   Standing rules are here; don't repeat them.
