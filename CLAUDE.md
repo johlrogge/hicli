@@ -16,6 +16,10 @@ file covers conventions and day-to-day workflow, not design.
 
 Roadmap and current milestone: [`ROADMAP.md`](ROADMAP.md).
 
+## Ludwig
+
+This repo works through Ludwig, the bus and page that coordinate Joakim's repos. Run `ludwig guide` at the start of a session, and again when told to: how a session talks to Joakim and to other repos, and uses its inbox. Local issues live in `issues/` (`just issues`; the format is in `issues/README.md`).
+
 ## Environment
 
 This project runs in an immutable Nix environment managed by devenv.

@@ -44,4 +44,9 @@
   packages = with pkgs; [
     just
   ];
+
+  # Ludwig as it was last built in its own repo, until it is a package of its own.
+  scripts.ludwig.exec = ''
+    exec "$HOME/projects/ludwig/target/debug/ludwig" "$@"
+  '';
 }
