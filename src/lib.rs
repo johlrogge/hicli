@@ -1069,9 +1069,10 @@ pub mod quick_reference {}
 pub mod __private {
     //! Named by `#[derive(Arg)]`'s spelled expansion only; not API.
     pub use crate::private::{
-        choice, choice_option, env, long_usage, missing, named, named_option, no_candidates,
-        source, switch_usage, FieldFromOs, FieldFromStr, FromStrOf, IsChoice, NotChoice,
-        OsWordError, Probe, SelfFromOs, SelfFromStr, Source,
+        choice, choice_option, env, forget_seen, long_usage, missing, named, named_option,
+        no_candidates, source, switch_usage, Complete, FieldFromOs, FieldFromStr, Forgets,
+        FromStrOf, IsChoice, NotChoice, OsWordError, Probe, Remembers, SelfFromOs, SelfFromStr,
+        Source,
     };
 }
 mod private;
@@ -1096,7 +1097,9 @@ pub use stop::{Stop, UsageError};
 // share the name `Arg` across the type and macro namespaces, so one
 // `use hicli::Arg;` imports both. The blank lines are a fence — rustfmt
 // reorders within a contiguous block, and would otherwise sort them apart.
-pub use arg::{complete_dirs, complete_files, complete_with, Arg, ArgHelp, Candidate};
+pub use arg::{
+    complete_dirs, complete_files, complete_with, earlier, remember, Arg, ArgHelp, Candidate,
+};
 
 /// Implement [`Arg`](trait@Arg) for an argument type — and leave the type
 /// exactly as it is.

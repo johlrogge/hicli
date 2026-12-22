@@ -67,6 +67,25 @@
 //! [`Arg::parser`]: complete at the **string** level, and validate after —
 //! which is what spelled mode writes for you.
 //!
+//! **A completer may read an earlier argument.** A type whose parser is wrapped
+//! in [`remember`] records each value it parses, and a completer reads it back
+//! by its type with [`earlier`] — `--node prod show <TAB>` completes the jobs
+//! on `prod`. What a completer sees follows from how `bpaf` evaluates:
+//!
+//! - **in order, and on.** `bpaf` evaluates the globals, then a curried
+//!   group's value, then a command's parameters in declaration order (options
+//!   before positionals), and keeps going past one that failed. A completer is
+//!   called during that evaluation, so every argument before it has been
+//!   evaluated by then;
+//! - **`None` when it is not there.** An argument left out, one whose word did
+//!   not parse, and one that comes after the word being completed are all
+//!   `None` — a completer always has an answer without them;
+//! - **one parse at a time.** Every parse starts with nothing recorded, so
+//!   nothing leaks from one parse into the next, and the values are dropped
+//!   when it ends;
+//! - **the last write wins.** A type parsed twice in one parse is seen as its
+//!   last value.
+//!
 //! ```
 //! use hicli::bpaf::{long, Parser};
 //! use hicli::{complete_with, Arg};
@@ -257,6 +276,8 @@
 
 use bpaf::{Parser, ShellComp};
 
+use crate::private::{record_seen, with_seen};
+
 /// One completion candidate: the value to insert, and an optional description
 /// shown beside it.
 ///
@@ -435,6 +456,97 @@ pub fn complete_with<T>(
     candidates: impl Fn(&T) -> Vec<Candidate>,
 ) -> impl Parser<T> {
     parser.complete(candidates)
+}
+
+/// `parser`, recording each value it parses, so that a later completer can
+/// read it with [`earlier`].
+///
+/// The value is recorded by its type, for the parse it was parsed in only —
+/// see [When a completer fires](crate::arg#when-a-completer-fires). Parsing is
+/// unchanged.
+///
+/// ```
+/// use hicli::bpaf::{long, positional, Parser};
+/// use hicli::{cli, earlier, remember, App, Arg};
+///
+/// /// The node to run on.
+/// #[derive(Clone)]
+/// struct Node(String);
+///
+/// impl Arg for Node {
+///     fn parser() -> impl Parser<Self> {
+///         remember(long("node").argument::<String>("NODE").map(Node))
+///     }
+/// }
+///
+/// /// A job, completed from the node's jobs.
+/// struct Job(String);
+///
+/// impl Arg for Job {
+///     fn parser() -> impl Parser<Self> {
+///         positional::<String>("JOB")
+///             .complete(|typed: &String| {
+///                 earlier(|node: Option<&Node>| {
+///                     let jobs: &[&str] = match node.map(|n| n.0.as_str()) {
+///                         Some("prod") => &["backup", "billing"],
+///                         _ => &["build"],
+///                     };
+///                     jobs.iter()
+///                         .filter(|j| j.starts_with(typed.as_str()))
+///                         .map(|j| ((*j).to_string(), None))
+///                         .collect::<Vec<_>>()
+///                 })
+///             })
+///             .map(Job)
+///     }
+/// }
+///
+/// let app = || {
+///     let show = hicli::command("show", "show a job", <Job as Arg>::parser(), |_, _: &()| {});
+///     App::new(<Node as Arg>::parser()).command(show)
+/// };
+/// assert_eq!(app().complete(cli! { --node prod show b }), ["backup", "billing"]);
+/// assert_eq!(app().complete(cli! { --node dev show b }), ["build"]);
+/// ```
+pub fn remember<T: Arg + Clone + 'static>(parser: impl Parser<T>) -> impl Parser<T> {
+    parser.map(|v: T| {
+        record_seen(v.clone());
+        v
+    })
+}
+
+/// Borrow the value of the argument type `D` parsed earlier in this parse,
+/// and hand it to `f`.
+///
+/// `D`'s parser must be wrapped in [`remember`] for there to be anything to
+/// read. `None` means `D` was not parsed in this parse: left out, not
+/// parsable, or after the word being completed — see
+/// [When a completer fires](crate::arg#when-a-completer-fires). `f` must not
+/// parse: what was recorded is borrowed while it runs.
+///
+/// ```
+/// use hicli::bpaf::{long, Parser};
+/// use hicli::{earlier, remember, Arg};
+///
+/// /// The node to run on.
+/// #[derive(Clone)]
+/// struct Node(String);
+///
+/// impl Arg for Node {
+///     fn parser() -> impl Parser<Self> {
+///         remember(long("node").argument::<String>("NODE").map(Node))
+///     }
+/// }
+///
+/// let node = |n: Option<&Node>| n.map(|n| n.0.clone());
+/// let _ = <Node as Arg>::parser().to_options().run_inner(&["--node", "prod"][..]);
+/// assert_eq!(earlier(node).as_deref(), Some("prod"));
+/// ```
+///
+/// Outside an [`App`](crate::App) nothing clears what was recorded; an App
+/// starts each parse empty and empties it after.
+pub fn earlier<D: Arg + 'static, R>(f: impl FnOnce(Option<&D>) -> R) -> R {
+    with_seen(f)
 }
 
 /// Complete `parser` with the shell's own **file** completion.

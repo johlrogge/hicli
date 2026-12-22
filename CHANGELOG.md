@@ -9,6 +9,16 @@ Before 1.0, a minor version may carry breaking changes; they are listed under
 
 ## [Unreleased]
 
+### Added
+
+- `remember(parser)` and `earlier(|d: Option<&D>| …)`: a parser wrapped in
+  `remember` records each value it parses, by its type, and a completer reads
+  it back with `earlier` — a positional's completer can see the `--node` given
+  before it, a curried group's value, or an earlier positional. `None` when the
+  argument was left out, did not parse, or comes after the word. Every parse
+  starts with nothing recorded and forgets it all at its end, so nothing leaks
+  between parses (#13, #47).
+
 ## [0.10.0] — 2026-12-22
 
 Testing a CLI built on hicli in-process. Nothing here is breaking.

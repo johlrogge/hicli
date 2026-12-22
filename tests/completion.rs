@@ -10,8 +10,8 @@
 //! command. The two commands below are deliberately identical in that respect
 //! and differ only in name.
 
-use hicli::bpaf::{pure, Bpaf};
-use hicli::{app, cli, command, App, Arg, Candidate};
+use hicli::bpaf::{long, positional, pure, Bpaf, Parser};
+use hicli::{app, cli, command, earlier, group, remember, App, Arg, Candidate};
 
 /// The shared context: nothing here runs a command, only parses and completes.
 pub struct Ctx;
@@ -108,4 +108,224 @@ fn a_shell_directive_parses_normally_and_reports_no_values() {
 
     let none: [&str; 0] = [];
     assert_eq!(app().complete(cli! { store "" }), none);
+}
+
+// --- a completer reads an earlier argument (#13) -------------------------------
+//
+// The types below are hand-written: each records its value with `remember`,
+// and each completer reads one back with `earlier`. What a completer is shown
+// is what the parse it runs in gave it, and nothing else.
+
+/// The node to run on: a global.
+#[derive(Debug, Clone)]
+pub struct Node(String);
+
+impl Arg for Node {
+    fn parser() -> impl Parser<Self> {
+        remember(long("node").argument::<String>("NODE").map(Node))
+    }
+}
+
+/// `names` filtered by `typed`, as candidates.
+fn offer(names: &[&str], typed: &str) -> Vec<Candidate> {
+    names
+        .iter()
+        .filter(|n| n.starts_with(typed))
+        .map(|n| ((*n).to_string(), None))
+        .collect()
+}
+
+/// A job, completed from the jobs on the node given earlier: `none` when no
+/// node was.
+pub struct Job(String);
+
+impl Arg for Job {
+    fn parser() -> impl Parser<Self> {
+        positional::<String>("JOB")
+            .complete(|typed: &String| {
+                earlier(|node: Option<&Node>| match node.map(|n| n.0.as_str()) {
+                    Some("prod") => offer(&["backup", "billing"], typed),
+                    Some(_) => offer(&["build"], typed),
+                    None => offer(&["none"], typed),
+                })
+            })
+            .map(Job)
+    }
+}
+
+/// show a job
+#[command]
+pub fn job(job: Job, ctx: &Ctx) {
+    let _ = (job.0, ctx);
+}
+
+/// The tree, with `--node` optional.
+fn node_app() -> App<Option<Node>, Ctx> {
+    app! {
+        globals: <Node as Arg>::parser().optional(),
+        commands: [job],
+    }
+}
+
+/// The tree, with `--node` required.
+fn required_node_app() -> App<Node, Ctx> {
+    app! {
+        globals: <Node as Arg>::parser(),
+        commands: [job],
+    }
+}
+
+#[test]
+fn a_completer_reads_a_global_given_before_the_command() {
+    assert_eq!(
+        node_app().complete(cli! { --node prod job "" }),
+        ["backup", "billing"]
+    );
+    assert_eq!(node_app().complete(cli! { --node dev job "" }), ["build"]);
+}
+
+#[test]
+fn a_global_left_out_is_none() {
+    assert_eq!(node_app().complete(cli! { job "" }), ["none"]);
+}
+
+#[test]
+fn a_required_global_left_out_still_completes_with_none() {
+    // The globals fail, and bpaf evaluates the command regardless.
+    assert_eq!(required_node_app().complete(cli! { job "" }), ["none"]);
+}
+
+#[test]
+fn nothing_leaks_from_one_parse_into_the_next() {
+    assert_eq!(
+        node_app().complete(cli! { --node prod job b }),
+        ["backup", "billing"]
+    );
+    assert_eq!(node_app().complete(cli! { job "" }), ["none"]);
+    // A parse forgets too, not only a completion.
+    node_app()
+        .parse(cli! { --node prod job x })
+        .expect("parses");
+    assert_eq!(node_app().complete(cli! { job "" }), ["none"]);
+    assert!(earlier(|n: Option<&Node>| n.is_none()), "forgotten after");
+}
+
+#[test]
+fn a_parse_starts_with_nothing_remembered() {
+    // A parser run outside an App records, and nothing clears it after …
+    <Node as Arg>::parser()
+        .to_options()
+        .run_inner(&["--node", "prod"][..])
+        .expect("parses");
+    assert!(earlier(|n: Option<&Node>| n.is_some()), "recorded outside");
+    // … so the App's parse forgets it before it starts, …
+    assert_eq!(node_app().complete(cli! { job "" }), ["none"]);
+    // … also when the App is turned into a raw bpaf parser.
+    <Node as Arg>::parser()
+        .to_options()
+        .run_inner(&["--node", "prod"][..])
+        .expect("parses");
+    node_app()
+        .into_parser()
+        .run_inner(&["job", "x"][..])
+        .expect("parses");
+    assert!(earlier(|n: Option<&Node>| n.is_none()), "reset at the head");
+}
+
+/// A bucket: a positional, recorded.
+#[derive(Debug, Clone)]
+pub struct Bucket(String);
+
+impl Arg for Bucket {
+    fn parser() -> impl Parser<Self> {
+        remember(positional::<String>("BUCKET").map(Bucket))
+    }
+}
+
+/// A key, completed from the bucket before it.
+pub struct Key(String);
+
+impl Arg for Key {
+    fn parser() -> impl Parser<Self> {
+        positional::<String>("KEY")
+            .complete(|typed: &String| {
+                earlier(
+                    |bucket: Option<&Bucket>| match bucket.map(|b| b.0.as_str()) {
+                        Some("photos") => offer(&["cat.jpg", "dog.jpg"], typed),
+                        Some(_) => offer(&["readme"], typed),
+                        None => offer(&["none"], typed),
+                    },
+                )
+            })
+            .map(Key)
+    }
+}
+
+/// fetch a key from a bucket
+#[command]
+pub fn fetch(bucket: Bucket, key: Key, ctx: &Ctx) {
+    let _ = (bucket.0, key.0, ctx);
+}
+
+#[test]
+fn a_completer_reads_an_earlier_positional_of_the_same_command() {
+    let app = || -> App<(), Ctx> {
+        app! { globals: pure(()), commands: [fetch] }
+    };
+    assert_eq!(
+        app().complete(cli! { fetch photos "" }),
+        ["cat.jpg", "dog.jpg"]
+    );
+    assert_eq!(app().complete(cli! { fetch docs "" }), ["readme"]);
+}
+
+/// A site: a curried group's value, recorded.
+#[derive(Debug, Clone)]
+pub struct Site(String);
+
+impl Arg for Site {
+    fn parser() -> impl Parser<Self> {
+        remember(positional::<String>("SITE").map(Site))
+    }
+}
+
+/// A page, completed from the site the group was given.
+pub struct Page(String);
+
+impl Arg for Page {
+    fn parser() -> impl Parser<Self> {
+        positional::<String>("PAGE")
+            .complete(|typed: &String| {
+                earlier(|site: Option<&Site>| match site.map(|s| s.0.as_str()) {
+                    Some("blog") => offer(&["about", "archive"], typed),
+                    Some(_) => offer(&["index"], typed),
+                    None => offer(&["none"], typed),
+                })
+            })
+            .map(Page)
+    }
+}
+
+/// The sites
+#[group(args = Site)]
+pub mod sites {
+    use super::*;
+
+    /// Open a page of a site
+    #[command(curried)]
+    pub fn open(site: Site, page: Page, ctx: &Ctx) {
+        let _ = (site.0, page.0, ctx);
+    }
+}
+
+#[test]
+fn a_completer_reads_its_curried_groups_value() {
+    let app = || -> App<(), Ctx> {
+        app! { globals: pure(()), commands: [sites] }
+    };
+    assert_eq!(
+        app().complete(cli! { sites blog open a }),
+        ["about", "archive"]
+    );
+    assert_eq!(app().complete(cli! { sites shop open "" }), ["index"]);
 }
