@@ -14,7 +14,7 @@ from clean (`cargo-polylith`) to monolithic (`mdma-cli`, 7292 lines in one file;
 
 **Decisions:**
 - **Deliverable:** a **standalone, crates.io-publishable framework crate `hicli`**, its own
-  repo, a metadev project with its own devenv.
+  repo, with its own devenv.
 - **Consumers:** the author's CLIs adopt it as an external dependency — `mdma-cli` (biggest
   payoff) and `ctx`. Consumer migrations are follow-up work. moniker served as a proof of
   concept for the model (its pain earned ADR-004–006) and is not an adopter hicli waits on.

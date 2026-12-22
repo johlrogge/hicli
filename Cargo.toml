@@ -26,8 +26,6 @@ exclude = [
   "site/",
   ".github/",
   ".claude/",
-  "claude/",
-  ".mcp.json",
   "CLAUDE.md",
   "devenv.*",
   "justfile",

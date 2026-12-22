@@ -61,7 +61,8 @@ replacement. The essentials are split across these releases:
   command's usage line, did-you-mean at every level (#15), `missing = "…"` hints
   (#35), the compile-time positionals-last check (#11, ADR-022), and a lone
   composed parameter drops its heading (#45, part 1).
-- **0.10 (planned), testing:** #43 and #14; consider #44 (mikado-test) there.
+- **0.10 (planned), testing:** #43 and #14, planned with mikado-test (#44,
+  `docs/PLANNING.md`).
 - **Unscheduled:** owned command names (#10), globals-aware completion (#13),
   and the nice-to-haves #14, #16–#18.
 
@@ -237,5 +238,5 @@ replacement. The essentials are split across these releases:
   "verb" outside ADR-001…006. `VISION.md` refined the same day: "CLI-enable your
   code", hi-fi → hi-cli. Outside the commit, still the owner's: the GitHub repo
   rename (the `repository` URLs already point at `johlrogge/hicli`), the local
-  directory, and moving `~/.metadev/projects/verbandi/` → `hicli/` to match
-  `METADEV_PROJECT`. See `docs/adr/007-hicli-and-the-command-attribute.md`.
+  directory, and moving `~/.metadev/projects/verbandi/` → `hicli/` (moot since
+  hicli left metadev). See `docs/adr/007-hicli-and-the-command-attribute.md`.
