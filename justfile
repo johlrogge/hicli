@@ -81,3 +81,7 @@ doc:
 [group: 'maintenance']
 clean:
     cargo clean
+
+# List local issues; `just issues --all` includes done ones
+issues *args:
+    @ludwig issues {{args}}
