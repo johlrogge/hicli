@@ -148,6 +148,7 @@ mod fake_backend {
         };
         let run = app().run_captured(["ls"], move |()| Ok(ctx));
         assert_eq!(String::from_utf8_lossy(&written.0.borrow()), out);
+        assert_eq!(run.stdout(), "", "hicli prints nothing of its own");
         assert_eq!(run.stderr(), err);
         assert_eq!(run.code(), code);
     }
