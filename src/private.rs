@@ -532,7 +532,8 @@ pub(crate) fn leave_parser() {
 /// while another is being evaluated — a completer calling another App's
 /// `complete` — sets the outer one's values aside and gives them back, so
 /// neither sees the other's. Restoring the depth on drop also heals it after
-/// a panic mid-evaluation.
+/// a panic mid-evaluation inside an App entry point; a raw
+/// `into_parser().run_inner` that panics is not healed (see `into_parser`).
 pub(crate) struct ParseScope {
     depth: usize,
     outer: Vec<(TypeId, Rc<dyn Any>)>,

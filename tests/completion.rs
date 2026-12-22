@@ -337,7 +337,7 @@ fn a_completer_reads_its_curried_groups_value() {
 // Nothing here is hand-written: the derive records, the completer names a type.
 
 mod derived {
-    use hicli::bpaf::pure;
+    use hicli::bpaf::{pure, Parser};
     use hicli::{app, cli, command, App, Arg};
 
     pub struct Ctx;
@@ -582,6 +582,76 @@ mod derived {
             app! { globals: pure(()), commands: [paint] }
         };
         assert_eq!(app().complete(cli! { paint r }), ["red", "rose"]);
+    }
+
+    // --- the depth returns to 0, whatever ends the parse ---------------------
+    //
+    // Observed through behaviour: a raw parse at depth 0 starts empty, so a
+    // `Node` recorded just before it is gone once it has run.
+
+    /// Record a `Node` outside any App, then run `raw` — a top-level parse
+    /// that must start empty — and say whether the `Node` is gone.
+    fn starts_empty(raw: impl FnOnce()) -> bool {
+        <Node as Arg>::parser()
+            .to_options()
+            .run_inner(&["--node", "a"][..])
+            .expect("parses");
+        assert!(hicli::earlier(|n: Option<&Node>| n.is_some()), "recorded");
+        raw();
+        hicli::earlier(|n: Option<&Node>| n.is_none())
+    }
+
+    /// A raw parse of the tree, at the top level.
+    fn raw_play() {
+        let parser = App::<(), Ctx>::new(pure(()))
+            .commands(hicli::commands![play])
+            .into_parser();
+        parser.run_inner(&["play", "x"][..]).expect("parses");
+    }
+
+    /// A completer that panics.
+    fn boom(_: &str, _: Option<&Node>) -> Vec<(String, Option<String>)> {
+        panic!("a completer that panics")
+    }
+
+    /// A word whose completer panics
+    #[derive(Debug, Arg)]
+    #[arg(positional = "FUSE", complete = boom)]
+    pub struct Fuse(String);
+
+    /// light a fuse
+    #[command]
+    pub fn light(fuse: Fuse, ctx: &Ctx) {
+        let _ = (fuse.0, ctx);
+    }
+
+    #[test]
+    fn a_completer_that_panics_under_complete_leaves_nothing_behind() {
+        let app = || -> App<Globals, Ctx> {
+            app! { globals: <Globals as Arg>::parser(), commands: [light] }
+        };
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            app().complete(cli! { --node a light "" })
+        }));
+        assert!(panicked.is_err(), "the completer panicked");
+        // Nothing of the panicked parse is left, and the depth is back at 0.
+        assert!(hicli::earlier(|n: Option<&Node>| n.is_none()));
+        assert!(starts_empty(raw_play));
+    }
+
+    #[test]
+    fn a_raw_parse_that_fails_or_shows_help_returns_to_depth_0() {
+        let tree = || {
+            App::<(), Ctx>::new(pure(()))
+                .commands(hicli::commands![play])
+                .into_parser()
+        };
+        assert!(tree().run_inner(&["nope"][..]).is_err(), "unknown");
+        assert!(starts_empty(raw_play), "after a failure");
+        assert!(tree().run_inner(&["--help"][..]).is_err(), "help");
+        assert!(starts_empty(raw_play), "after help");
+        assert!(tree().run_inner(&["play", "--help"][..]).is_err(), "help");
+        assert!(starts_empty(raw_play), "after a command's help");
     }
 }
 

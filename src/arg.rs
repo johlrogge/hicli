@@ -87,8 +87,11 @@
 //!   nothing leaks from one parse into the next, and the values are dropped
 //!   when it ends. An App's parser mounted as a command of another App
 //!   ([`App::into_parser`](crate::App::into_parser)) is part of the outer
-//!   parse and sees what it recorded; an App parsed from inside a completer
-//!   is a parse of its own;
+//!   parse and sees what it recorded. An App parsed from inside a completer
+//!   through [`App::parse`](crate::App::parse),
+//!   [`App::complete`](crate::App::complete) or a run is a parse of its own;
+//!   one run there through `into_parser().run_inner` is treated as mounted:
+//!   it reads the outer values and may overwrite them;
 //! - **the last write wins.** A type parsed twice in one parse is seen as its
 //!   last value.
 //!

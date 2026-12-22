@@ -232,6 +232,14 @@ impl<G: 'static, Ctx: 'static> App<G, Ctx> {
     /// one too — an App's tree as a command of another App — it keeps what the
     /// outer parse recorded, so its completers see the outer globals (ADR-024).
     ///
+    /// bpaf gives a parser no hook for the end of a run, so hicli counts
+    /// evaluations in and out. If a completer panics during a raw
+    /// `run_inner` of this parser at the top level, and the panic is caught,
+    /// the count stays raised on that thread: later raw parses there no
+    /// longer start empty, and see values earlier raw parses recorded.
+    /// [`App::parse`], [`App::complete`] and the runs are unaffected, as each
+    /// sets the count aside for its own parse.
+    ///
     /// # Panics
     ///
     /// Panics if no command was registered — an app must have at least one
