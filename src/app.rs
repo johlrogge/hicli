@@ -623,12 +623,13 @@ impl Explainer {
 
     /// How a command's outcome ends the run. A [`Failure::Usage`] ends as a
     /// usage error of the command that returned it (ADR-021 §6): its
-    /// message, a blank line, the command's usage line.
+    /// message, a blank line, the command's usage line. It is still a
+    /// [`Failure`], so its message is never wrapped (#22).
     fn ending(&self, outcome: Result<Success, Failure>) -> Ending {
         match outcome {
-            Err(Failure::Usage(message)) => match self.usage_failure(&message) {
-                Some(e) => Ending::stop(Stop::Usage(e)),
-                None => ending(Err(Failure::Usage(message))),
+            Err(f @ Failure::Usage(_)) => match self.usage_failure(f.message()) {
+                Some(e) => Ending::Failure(e.doc(), f.code()),
+                None => ending(Err(f)),
             },
             outcome => ending(outcome),
         }
@@ -742,8 +743,8 @@ pub fn exit_code_for(f: &ParseFailure) -> u8 {
 ///
 /// A [`Failure`]'s message goes to stderr the way a usage error does —
 /// through `bpaf`'s `print_message`, so it reads `Error: <message>`, coloured
-/// on a terminal (ADR-015) — and line for line as written (`help::verbatim`).
-/// A [`Success`] prints nothing at all, not even a blank line. It is produced
+/// on a terminal (ADR-015) — and line for line as written (`help::verbatim`),
+/// never wrapped (#22). A [`Success`] prints nothing at all, not even a blank line. It is produced
 /// by a command that has already said whatever there was to say (an external
 /// subcommand's child writes its own stdout/stderr), so anything hicli added
 /// would be noise.

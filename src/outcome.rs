@@ -78,6 +78,8 @@ impl Success {
 ///   detected by a command are indistinguishable from outside.
 /// - [`Failure::Runtime`] — the command ran and failed. Exit code `1`.
 ///
+/// Either way the message is printed as written, never wrapped (#22).
+///
 /// There is no silent variant and no caller-chosen code: "exit with `n`,
 /// quietly" is a [`Success`], which is where a code can live honestly.
 ///
@@ -130,7 +132,9 @@ impl Failure {
         }
     }
 
-    /// The message hicli prints to stderr for this failure.
+    /// The message hicli prints to stderr for this failure, after `Error: `.
+    /// It is printed as written, line for line, and never wrapped, however
+    /// long a line is; a trailing newline is not doubled.
     ///
     /// Always present: every `Failure` says something, so there is no `Option`
     /// to unwrap and no silent-failure case to remember.

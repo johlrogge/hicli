@@ -70,8 +70,16 @@ pub(crate) fn printed(f: &ParseFailure) -> (Stream, String) {
     match f {
         ParseFailure::Stdout(doc, full) => (Stream::Stdout, format!("{}\n", doc.monochrome(*full))),
         ParseFailure::Completion(payload) => (Stream::Stdout, payload.clone()),
-        ParseFailure::Stderr(doc) => (Stream::Stderr, format!("Error: {}\n", doc.monochrome(true))),
+        ParseFailure::Stderr(doc) => (Stream::Stderr, error(doc, crate::help::WIDTH)),
     }
+}
+
+/// What `ParseFailure::Stderr(doc).print_message(width)` writes to stderr,
+/// without colour: `Error: `, `doc` rendered in full at `width`, a newline.
+/// At `help::WIDTH` it is [`printed`]'s; a command's `Failure` renders at
+/// `help::UNWRAPPED`, so its message is never wrapped (#22).
+pub(crate) fn error(doc: &Doc, width: usize) -> String {
+    format!("Error: {doc:width$}\n")
 }
 
 /// What `p`'s usage line shows for its own items — `SOURCE-NAME` — read

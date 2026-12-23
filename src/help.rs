@@ -15,6 +15,12 @@ use bpaf::doc::{Doc, Style};
 /// `bpaf`'s own `monochrome` rendering, and therefore every test, wraps it.
 pub(crate) const WIDTH: usize = 100;
 
+/// The width a [`Doc`] renders at when it must not wrap: a command's
+/// [`Failure`](crate::Failure) message (#22), and a usage line's derived part
+/// before hicli lays it out. The widest a formatter's width can be: a line
+/// over 65,535 columns is the one thing that still wraps.
+pub(crate) const UNWRAPPED: usize = u16::MAX as usize;
+
 /// A usage error as hicli prints it (ADR-021): `bpaf`'s `msg`, then one line
 /// per hint, then `did you mean `<name>`?` when there is a `suggestion`, then
 /// a blank line and the `usage` line — one [`Doc`], so it is printed through
@@ -58,9 +64,11 @@ pub(crate) fn explained(msg: &Doc, hints: &[&str], suggestion: Option<&str>, usa
 ///   `"\n\n"` is a paragraph break, and plain `--help` stops printing the
 ///   footer at the first one.
 ///
-/// Lines longer than `bpaf`'s 100-column width still wrap, and a wrapped
-/// continuation starts at column zero — which is why the crate docs advise
-/// keeping examples under 100 columns.
+/// Rendered at [`WIDTH`], as help is, a line longer than 100 columns still
+/// wraps, and a wrapped continuation starts at column zero — which is why the
+/// crate docs advise keeping examples under 100 columns. A command's
+/// `Failure` message is rendered at [`UNWRAPPED`] instead, so it never wraps
+/// (#22).
 pub(crate) fn verbatim(text: &str) -> Doc {
     let mut doc = Doc::default();
     for (i, line) in text.lines().enumerate() {
@@ -116,7 +124,7 @@ pub(crate) fn usage_line(shown: Vec<String>, bare_default: bool) -> impl Fn(Doc)
         }
         // The derived part's text, unwrapped: `Display` renders monochrome at
         // the formatter's width.
-        let text = format!("{:w$}", derived, w = u16::MAX as usize);
+        let text = format!("{:w$}", derived, w = UNWRAPPED);
         if text.is_empty() {
             return u;
         }
@@ -609,17 +617,16 @@ mod tests {
         assert_eq!(verbatim("boom").monochrome(true), "boom");
     }
 
-    /// The two ways a printed `Failure` differs from its message: a trailing
-    /// newline is dropped (`print_message` ends the line itself), and a line
-    /// longer than `WIDTH` wraps at a space, its continuation at column zero.
+    /// The one way a printed `Failure` differs from its message: a trailing
+    /// newline is dropped (`print_message` ends the line itself). A line
+    /// longer than `WIDTH` is kept whole at `UNWRAPPED`, where a `Failure`
+    /// renders (#22); at `WIDTH` it would wrap.
     #[test]
-    fn a_failure_message_loses_a_trailing_newline_and_wraps_long_lines() {
+    fn a_failure_message_loses_a_trailing_newline_and_never_wraps() {
         assert_eq!(verbatim("boom\n").monochrome(true), "boom");
-        let long = ["word"; 30].join(" "); // 149 columns
-        let rendered = verbatim(&long).monochrome(true);
-        let lines: Vec<&str> = rendered.lines().collect();
-        assert_eq!(lines.len(), 2, "{rendered}");
-        assert!(lines.iter().all(|l| l.len() <= WIDTH), "{rendered}");
-        assert_eq!(lines.join(" "), long);
+        let long = ["word"; 30].join(" ") + " /a/long/path/no/space/may/split"; // 181 columns
+        let rendered = format!("{:w$}", verbatim(&long), w = UNWRAPPED);
+        assert_eq!(rendered, long);
+        assert_ne!(verbatim(&long).monochrome(true), long, "WIDTH wraps it");
     }
 }
