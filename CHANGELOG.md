@@ -9,6 +9,15 @@ Before 1.0, a minor version may carry breaking changes; they are listed under
 
 ## [Unreleased]
 
+## [0.10.1] — 2026-12-23
+
+### Fixed
+
+- A command's `Failure` message is printed as written, never wrapped: a line
+  over 100 columns, such as an error naming a long path, used to be split at a
+  space, in `run` and in `run_captured` alike. A `Failure::Usage`'s usage line
+  keeps its layout, and bpaf's own usage errors are unchanged (#22).
+
 ## [0.10.0] — 2026-12-22
 
 Testing a CLI built on hicli in-process. Nothing here is breaking.

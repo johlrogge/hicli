@@ -24,6 +24,15 @@ monochrome renders at `help::WIDTH`. `print_message`'s framing is mirrored in
 `src/bpaf_text.rs`. A command's own output is not captured: the context owns
 its writer (QUICKREF §10).
 
+## Amendment (2026-12-23, #22)
+
+A command's or a context's `Failure` is rendered at `help::UNWRAPPED`, not
+`help::WIDTH`: its message is printed as written, never wrapped, in `run` and
+in `run_captured`. It still goes through `print_message`, so `Error: ` and a
+`Failure::Usage`'s usage line keep their colour, and a message under 100
+columns prints byte for byte as before. bpaf's usage errors and help still
+render at `help::WIDTH`.
+
 ## Rejected
 
 Writer parameters (bpaf's coloured renderer is crate-private); redirecting the

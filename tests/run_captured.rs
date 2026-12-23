@@ -62,12 +62,22 @@ fn long(ctx: &Ctx) -> Result<(), Failure> {
     Err(Failure::usage(LONG))
 }
 
-/// 105 columns: `bpaf` wraps it at 100, not counting the `Error: ` prefix.
-const LONG: &str = "this message is long enough that it cannot fit on one line of a hundred \
-                    columns and so it wraps once here";
+/// Fail at run time with a long path in the message
+#[command]
+fn load(ctx: &Ctx) -> Result<(), Failure> {
+    let _ = ctx;
+    Err(Failure::runtime(LONG))
+}
+
+/// Over 150 columns on its first line, with a path no space may split, then a
+/// second line: printed as written, never wrapped (#22).
+const LONG: &str = "could not read the library index at \
+                    /home/someone/music/library/2024/compilations/various artists/the long \
+                    one/disc one/index.toml: no such file or directory (os error 2)\n  \
+                    try `playr init`";
 
 fn app() -> App<(), Ctx> {
-    app! { globals: pure(()), commands: [set_output, empty, sync, grep, long] }
+    app! { globals: pure(()), commands: [set_output, empty, sync, grep, long, load] }
         .bin_name("playr")
         .version("1.2.3")
 }
@@ -162,15 +172,31 @@ fn a_success_prints_nothing_and_keeps_its_code() {
 }
 
 #[test]
-fn a_long_message_wraps_at_a_hundred_columns() {
-    assert!(LONG.len() > 100);
+fn a_long_runtime_failure_is_captured_whole() {
+    assert!(LONG.lines().next().unwrap().len() > 150);
+    let out = app().run_captured(cli! { load }, ok);
+    assert_eq!(out.stderr(), format!("Error: {LONG}\n"));
+    assert_eq!(out.stderr().lines().count(), LONG.lines().count());
+    assert_eq!(out.code(), 1);
+}
+
+#[test]
+fn a_long_usage_failure_is_captured_whole_before_its_usage_line() {
     let out = app().run_captured(cli! { long }, ok);
     assert_eq!(
         out.stderr(),
-        "Error: this message is long enough that it cannot fit on one line of a hundred columns \
-         and so it wraps once\nhere\n\nUsage: playr long\n"
+        format!("Error: {LONG}\n\nUsage: playr long\n")
     );
+    assert_eq!(out.stderr().lines().count(), LONG.lines().count() + 2);
     assert_eq!(out.code(), 2);
+}
+
+#[test]
+fn a_trailing_newline_in_a_failure_is_not_doubled() {
+    let out = app().run_captured(cli! { set-output hdmi }, |()| {
+        Err(Failure::runtime("no config\n"))
+    });
+    assert_eq!(out.stderr(), "Error: no config\n");
 }
 
 #[test]
