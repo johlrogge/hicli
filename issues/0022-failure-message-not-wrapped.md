@@ -1,5 +1,5 @@
 ---
-status: open
+status: doing
 ---
 
 # A command's `Failure` message is printed unwrapped
