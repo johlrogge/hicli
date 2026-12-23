@@ -21,14 +21,19 @@ pub(crate) enum Ending {
     /// `bpaf`'s help, version or completion output, as it came, and its exit
     /// code ([`Stop::exit_code`]).
     Stdout(ParseFailure, u8),
-    /// An error document, printed `Error: …`, and its exit code.
+    /// A usage error from the parse, printed `Error: …` at `help::WIDTH`, as
+    /// `bpaf` lays its own text out, and its exit code.
     Stderr(Doc, u8),
+    /// A command's or a context's [`Failure`], printed `Error: …` at
+    /// `help::UNWRAPPED`: its message is the author's text and is never
+    /// wrapped (#22). A `Failure::Usage`'s usage line comes laid out already.
+    Failure(Doc, u8),
 }
 
 impl Ending {
     /// A [`Failure`] printed as written (`help::verbatim`), with its code.
     pub(crate) fn failure(f: &Failure) -> Self {
-        Ending::Stderr(help::verbatim(f.message()), f.code())
+        Ending::Failure(help::verbatim(f.message()), f.code())
     }
 
     /// A parse's [`Stop`]: a usage error's whole explanation, or `bpaf`'s
@@ -44,17 +49,21 @@ impl Ending {
     /// The exit code the run ends with.
     fn code(&self) -> u8 {
         match self {
-            Ending::Quiet(code) | Ending::Stdout(_, code) | Ending::Stderr(_, code) => *code,
+            Ending::Quiet(code)
+            | Ending::Stdout(_, code)
+            | Ending::Stderr(_, code)
+            | Ending::Failure(_, code) => *code,
         }
     }
 
-    /// What there is to print, as `bpaf`'s failure: `print_message` is the
-    /// printer.
-    fn into_bpaf(self) -> Option<ParseFailure> {
+    /// What there is to print, as `bpaf`'s failure — `print_message` is the
+    /// printer — and the width it is rendered at.
+    fn into_bpaf(self) -> Option<(ParseFailure, usize)> {
         match self {
             Ending::Quiet(_) => None,
-            Ending::Stdout(f, _) => Some(f),
-            Ending::Stderr(doc, _) => Some(ParseFailure::Stderr(doc)),
+            Ending::Stdout(f, _) => Some((f, help::WIDTH)),
+            Ending::Stderr(doc, _) => Some((ParseFailure::Stderr(doc), help::WIDTH)),
+            Ending::Failure(doc, _) => Some((ParseFailure::Stderr(doc), help::UNWRAPPED)),
         }
     }
 
@@ -62,8 +71,8 @@ impl Ending {
     /// (ADR-015) — and return the exit code.
     pub(crate) fn print(self) -> u8 {
         let code = self.code();
-        if let Some(f) = self.into_bpaf() {
-            f.print_message(help::WIDTH);
+        if let Some((f, width)) = self.into_bpaf() {
+            f.print_message(width);
         }
         code
     }
@@ -71,10 +80,15 @@ impl Ending {
     /// What [`Ending::print`] would print, monochrome, as a value.
     pub(crate) fn capture(self) -> Captured {
         let code = self.code();
-        let printed = match self.into_bpaf().map(|f| bpaf_text::printed(&f)) {
+        let printed = match self.into_bpaf() {
             None => Printed::Nothing,
-            Some((Stream::Stdout, text)) => Printed::Stdout(text),
-            Some((Stream::Stderr, text)) => Printed::Stderr(text),
+            Some((ParseFailure::Stderr(doc), width)) => {
+                Printed::Stderr(bpaf_text::error(&doc, width))
+            }
+            Some((f, _)) => match bpaf_text::printed(&f) {
+                (Stream::Stdout, text) => Printed::Stdout(text),
+                (Stream::Stderr, text) => Printed::Stderr(text),
+            },
         };
         Captured { code, printed }
     }
@@ -149,6 +163,22 @@ mod tests {
         assert_eq!((c.code(), c.stdout(), c.stderr()), (1, "", "Error: boom\n"));
         let c = Ending::failure(&Failure::usage("u")).capture();
         assert_eq!((c.code(), c.stderr()), (2, "Error: u\n"));
+    }
+
+    /// Under 100 columns a `Failure` prints byte for byte as it did when it
+    /// rendered at `help::WIDTH`: the width is read only where a line would
+    /// wrap. Over 100 it is kept whole (#22).
+    #[test]
+    fn a_failure_renders_as_at_width_until_it_would_wrap() {
+        let msg = "could not load:\n  /music: no such directory\n\n    try `playr init`";
+        let before = bpaf_text::printed(&ParseFailure::Stderr(help::verbatim(msg))).1;
+        let c = Ending::failure(&Failure::runtime(msg)).capture();
+        assert_eq!(c.stderr(), before);
+        assert_eq!(c.stderr(), format!("Error: {msg}\n"));
+
+        let long = format!("cannot open /{}: denied", ["dir"; 40].join("/"));
+        let c = Ending::failure(&Failure::runtime(&long)).capture();
+        assert_eq!(c.stderr(), format!("Error: {long}\n"));
     }
 
     #[test]
